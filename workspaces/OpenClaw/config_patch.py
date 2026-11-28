@@ -13,8 +13,12 @@ Entradas (variables de entorno):
   PROVIDER_JSON   salida de `sync-llm-models --openclaw-provider ocabra`
   TARGET_MODEL    modelo por defecto ya resuelto (provider/modelo) o vacío
   TELEGRAM_BOT_TOKEN, TELEGRAM_ALLOWED_USERS, JOPLIN_ENABLED
+  NVIDIA_API_KEY, OPENCLAW_DESKTOP
+  NOTES_DIRS      carpetas de notas separadas por comas (relativas al HOME)
   OPENCLAW_CONFIG_PATH  (por defecto ~/.openclaw/openclaw.json)
-Salida: el parche JSON por stdout; avisos por stderr.
+Salida: el parche JSON por stdout; avisos por stderr. Además escribe las
+carpetas de notas resueltas en ~/.local/state/openclaw/notes-dirs (las lee el
+wrapper del MCP "notas" y el arranque).
 """
 import json
 import os
@@ -207,5 +211,47 @@ if env("OPENCLAW_DESKTOP") == "true":
 elif current_get("desktop", "host", "managed") is True:
     patch["desktop"] = {"host": {"enabled": False, "managed": None}}
     patch.setdefault("plugins", {}).setdefault("entries", {})["cua-computer"] = {"enabled": False}
+
+# Segundo cerebro: carpetas de notas (Obsidian o Logseq en Markdown) dentro
+# del HOME. El MCP "notas" (wrapper de obsidian-mcp) lee notes-dirs al
+# conectar; la memoria las indexa con embeddings vía memory.search.extraPaths.
+# Las entradas de extraPaths que no puso la plantilla se conservan.
+home = Path.home().resolve()
+notes_state = Path.home() / ".local/state/openclaw/notes-dirs"
+prev_notes = [l for l in (notes_state.read_text(encoding="utf-8").splitlines() if notes_state.exists() else []) if l]
+notes = []
+for raw in env("NOTES_DIRS").split(","):
+    raw = raw.strip().rstrip("/")
+    if not raw:
+        continue
+    path = Path(raw).expanduser()
+    path = (path if path.is_absolute() else home / path).resolve()
+    if path == home or home not in path.parents:
+        print(f"WARN: carpeta de notas '{raw}' omitida: debe estar dentro de {home} (y no ser el HOME).", file=sys.stderr)
+    elif str(path) not in notes:
+        notes.append(str(path))
+
+def note_entry(d):
+    # Logseq: solo páginas y diario (logseq/bak y version-files son copias).
+    logseq = (Path(d) / "logseq" / "config.edn").exists()
+    return {"path": d, "pattern": "{pages,journals}/**/*.md" if logseq else "**/*.md", "evergreen": True}
+
+if notes or prev_notes:
+    if notes:
+        patch.setdefault("mcp", {}).setdefault("servers", {})["notas"] = {
+            "command": str(Path.home() / ".local/bin/openclaw-notes-mcp"), "connectionTimeoutMs": 30000}
+    else:
+        patch.setdefault("mcp", {}).setdefault("servers", {})["notas"] = None
+    if config_readable:
+        extra = current_get("memory", "search", "extraPaths") or []
+        keep = [e for e in extra if (e if isinstance(e, str) else (e or {}).get("path")) not in prev_notes]
+        patch.setdefault("memory", {}).setdefault("search", {})["extraPaths"] = (keep + [note_entry(d) for d in notes]) or None
+    else:
+        print("WARN: openclaw.json no es JSON estricto; no se tocan memory.search.extraPaths.", file=sys.stderr)
+    notes_state.parent.mkdir(parents=True, exist_ok=True)
+    if notes:
+        notes_state.write_text("".join(d + "\n" for d in notes), encoding="utf-8")
+    else:
+        notes_state.unlink(missing_ok=True)
 
 json.dump(patch, sys.stdout, ensure_ascii=False)
