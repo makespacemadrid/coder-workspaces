@@ -13,6 +13,35 @@ if [ ! -x "$bin" ]; then
   exit 1
 fi
 
+# Carpetas a usar: las del fichero y, con "auto", los vaults de Obsidian y
+# grafos de Logseq de ~/Sync (misma regla que config_patch.py; la carpeta de
+# sincronización de Joplin no son notas legibles y se excluye).
+is_notes_dir() {
+  [ -f "$1/info.json" ] && [ -d "$1/.resource" ] && return 1
+  [ -d "$1/.obsidian" ] || [ -f "$1/logseq/config.edn" ]
+}
+dirs=""
+add_dir() {
+  case "
+$dirs
+" in *"
+$1
+"*) return 0 ;; esac
+  dirs="$dirs
+$1"
+}
+while IFS= read -r line; do
+  [ -n "$line" ] || continue
+  if [ "$line" = "auto" ]; then
+    for d in "$HOME"/Sync/*/; do
+      d="${d%/}"
+      [ -d "$d" ] && [ ! -L "$d" ] && is_notes_dir "$d" && add_dir "$d"
+    done
+  else
+    add_dir "$line"
+  fi
+done < "$conf"
+
 set --
 ids=" "
 while IFS= read -r dir; do
@@ -41,10 +70,12 @@ while IFS= read -r dir; do
   while [ "$ids" != "${ids#* "$id" }" ]; do id="$base-$n"; n=$((n + 1)); done
   ids="$ids$id "
   set -- "$@" --vault "$id=$dir"
-done < "$conf"
+done <<DIRS
+$dirs
+DIRS
 
 if [ "$#" -eq 0 ]; then
-  echo "Ninguna carpeta de notas disponible; revisa el parámetro 'Carpetas de notas'." >&2
+  echo "Ninguna carpeta de notas disponible: comparte tu vault o grafo con Syncthing (va a ~/Sync) o revisa 'Carpetas de notas'." >&2
   exit 1
 fi
 

@@ -26,6 +26,20 @@ if [ -f "$pid_file" ] && kill -0 "$(cat "$pid_file")" 2>/dev/null; then
   exit 0
 fi
 
+# Las carpetas que se aceptan o crean van a ~/Sync/<nombre> (la misma raíz que
+# usan "Segundo cerebro" y Joplin). Solo si sigue sin definir: no pisa un
+# cambio del usuario. Con Syncthing parado, editando config.xml.
+mkdir -p "$HOME/Sync"
+python3 - "$state_dir/config.xml" <<'PY' || echo "WARN: no se pudo fijar ~/Sync como carpeta por defecto de Syncthing" >&2
+import sys, xml.etree.ElementTree as ET
+path = sys.argv[1]
+tree = ET.parse(path)
+folder = tree.getroot().find("defaults/folder")
+if folder is not None and folder.get("path", "") in ("", "~"):
+    folder.set("path", "~/Sync")
+    tree.write(path, encoding="utf-8")
+PY
+
 nohup setsid bash -c '
   while :; do
     syncthing serve \

@@ -101,7 +101,7 @@ data "coder_parameter" "telegram_allowed_users" {
 data "coder_parameter" "syncthing" {
   name         = "09_syncthing"
   display_name = "Syncthing"
-  description  = "Sincroniza carpetas (p. ej. vaults de Obsidian o Logseq) con tus dispositivos. Añade la app *Syncthing* para configurarlo."
+  description  = "Sincroniza carpetas con tus dispositivos (vaults de Obsidian, grafos de Logseq, Joplin…). Las carpetas que aceptes van a `~/Sync/<nombre>`. Añade la app *Syncthing* para configurarlo."
   icon         = "/emojis/1f504.png"
   type         = "bool"
   form_type    = "switch"
@@ -113,7 +113,7 @@ data "coder_parameter" "syncthing" {
 data "coder_parameter" "joplin" {
   name         = "10_joplin"
   display_name = "Joplin"
-  description  = "Conecta OpenClaw a tus notas de Joplin. Después ejecuta `openclaw-joplin-setup` en una terminal para guardar la contraseña."
+  description  = "Conecta OpenClaw a tus notas de Joplin (MCP), sincronizadas con Joplin Server o con una carpeta de Syncthing."
   icon         = "/emojis/1f4d3.png"
   type         = "bool"
   form_type    = "switch"
@@ -122,27 +122,61 @@ data "coder_parameter" "joplin" {
   order        = 50
 }
 
-data "coder_parameter" "joplin_server_url" {
+data "coder_parameter" "joplin_sync_mode" {
   count        = data.coder_parameter.joplin.value ? 1 : 0
+  name         = "17_joplin_sync_mode"
+  display_name = "Sincronización de Joplin"
+  description  = "Cómo se sincronizan tus notas con este workspace."
+  type         = "string"
+  form_type    = "radio"
+  default      = "server"
+  mutable      = true
+  order        = 51
+  option {
+    name        = "Joplin Server"
+    value       = "server"
+    description = "Después guarda la contraseña en la app *Completar configuración*."
+  }
+  option {
+    name        = "Carpeta de Syncthing"
+    value       = "syncthing"
+    description = "En tus otros dispositivos, Joplin sincroniza con *Sistema de archivos* en esa carpeta, compartida por Syncthing. Sin contraseña."
+  }
+}
+
+data "coder_parameter" "joplin_sync_dir" {
+  count        = (data.coder_parameter.joplin.value && try(data.coder_parameter.joplin_sync_mode[0].value, "server") == "syncthing") ? 1 : 0
+  name         = "18_joplin_sync_dir"
+  display_name = "Carpeta de Joplin"
+  description  = "Ruta dentro de tu HOME de la carpeta de Syncthing que Joplin usa como destino de sincronización."
+  type         = "string"
+  default      = "Sync/Joplin"
+  mutable      = true
+  order        = 52
+  styling      = jsonencode({ placeholder = "Sync/Joplin" })
+}
+
+data "coder_parameter" "joplin_server_url" {
+  count        = (data.coder_parameter.joplin.value && try(data.coder_parameter.joplin_sync_mode[0].value, "server") == "server") ? 1 : 0
   name         = "11_joplin_server_url"
   display_name = "Servidor de Joplin"
   description  = "URL de tu Joplin Server."
   type         = "string"
   default      = ""
   mutable      = true
-  order        = 51
+  order        = 53
   styling      = jsonencode({ placeholder = "https://joplin.ejemplo.org" })
 }
 
 data "coder_parameter" "joplin_email" {
-  count        = data.coder_parameter.joplin.value ? 1 : 0
+  count        = (data.coder_parameter.joplin.value && try(data.coder_parameter.joplin_sync_mode[0].value, "server") == "server") ? 1 : 0
   name         = "12_joplin_email"
   display_name = "Usuario de Joplin"
   description  = "Email de tu cuenta en Joplin Server. La contraseña no va aquí."
   type         = "string"
   default      = ""
   mutable      = true
-  order        = 52
+  order        = 54
   styling      = jsonencode({ placeholder = "tu@email" })
 }
 
@@ -162,12 +196,12 @@ data "coder_parameter" "notes_dirs" {
   count        = data.coder_parameter.notes.value ? 1 : 0
   name         = "16_notes_dirs"
   display_name = "Carpetas de notas"
-  description  = "Rutas dentro de tu HOME, separadas por comas: la carpeta raíz de cada vault de Obsidian o grafo de Logseq (la que configuraste en Syncthing)."
+  description  = "`auto` usa todos los vaults de Obsidian y grafos de Logseq que haya en `~/Sync`. También admite rutas dentro de tu HOME separadas por comas (y `auto` entre ellas)."
   type         = "string"
-  default      = ""
+  default      = "auto"
   mutable      = true
   order        = 56
-  styling      = jsonencode({ placeholder = "Notas/Obsidian, Notas/Logseq" })
+  styling      = jsonencode({ placeholder = "auto" })
 }
 
 data "coder_parameter" "advanced" {
@@ -326,7 +360,9 @@ locals {
   syncthing_enabled            = data.coder_parameter.syncthing.value
   syncthing_ui_port            = 18384
   joplin_enabled               = data.coder_parameter.joplin.value
-  notes_dirs                   = data.coder_parameter.notes.value ? trimspace(try(data.coder_parameter.notes_dirs[0].value, "")) : ""
+  notes_dirs                   = data.coder_parameter.notes.value ? coalesce(trimspace(try(data.coder_parameter.notes_dirs[0].value, "")), "auto") : ""
+  joplin_sync_mode             = local.joplin_enabled ? try(data.coder_parameter.joplin_sync_mode[0].value, "server") : "server"
+  joplin_sync_dir              = coalesce(trimspace(try(data.coder_parameter.joplin_sync_dir[0].value, "")), "Sync/Joplin")
   joplin_server_url            = trimspace(try(data.coder_parameter.joplin_server_url[0].value, ""))
   joplin_email                 = trimspace(try(data.coder_parameter.joplin_email[0].value, ""))
   syncthing_start_script       = file("${path.module}/integrations/syncthing-start.sh")
@@ -341,7 +377,7 @@ locals {
   setup_page_port              = 13335
   # La app "Completar configuración" solo tiene sentido con integraciones que
   # piden un paso manual (Joplin). Syncthing se configura en su propia app.
-  setup_page_enabled           = local.joplin_enabled
+  setup_page_enabled           = local.joplin_enabled && local.joplin_sync_mode == "server"
 }
 
 resource "random_password" "openclaw_gateway_token" {
@@ -709,7 +745,7 @@ PERSONA
 )
         if [ "$${SYNCTHING_ENABLED:-false}" = "true" ]; then
           OC_PERSONA="$OC_PERSONA
-- Syncthing activo: carpetas sincronizadas con los dispositivos del usuario (se configuran en la app *Syncthing*). \`check-folder-sync <carpeta>\` comprueba una. No uses otro sincronizador sobre la misma carpeta."
+- Syncthing activo: las carpetas sincronizadas con los dispositivos del usuario están en \`~/Sync/<nombre>\` (se configuran en la app *Syncthing*). \`check-folder-sync <carpeta>\` comprueba una. No uses otro sincronizador sobre la misma carpeta, ni crees carpetas compartidas dentro de otra."
         fi
         if [ "$${OPENCLAW_DESKTOP:-false}" = "true" ]; then
           OC_PERSONA="$OC_PERSONA
@@ -718,12 +754,15 @@ PERSONA
         if [ "$${JOPLIN_ENABLED:-false}" = "true" ]; then
           OC_PERSONA="$OC_PERSONA
 - Joplin conectado por MCP (notas del usuario). Para crear una nota en un cuaderno: \`joplin use \"<cuaderno>\"\` y luego \`mknote\`; \`parent_id\` exige el UUID, nunca el título."
+          if [ "$${JOPLIN_SYNC_MODE:-server}" = "syncthing" ]; then
+            OC_PERSONA="$OC_PERSONA La sincronización va por la carpeta de Syncthing \`$${JOPLIN_SYNC_DIR:-Sync/Joplin}\` (formato interno de Joplin): no edites ni leas esos ficheros directamente, usa siempre el MCP."
+          fi
         fi
         if [ -s "$OC_STATE/notes-dirs" ]; then
           OC_PERSONA="$OC_PERSONA
 
 ## Notas del usuario (segundo cerebro)
-Carpetas (Obsidian o Logseq en Markdown, sincronizadas con sus dispositivos): $(sed 's/.*/`&`/' "$OC_STATE/notes-dirs" | paste -sd, - | sed 's/,/, /g').
+Carpetas (Obsidian o Logseq en Markdown, sincronizadas con sus dispositivos): $(grep -vx auto "$OC_STATE/notes-dirs" | sed 's/.*/`&`/' | paste -sd, - | sed 's/,/, /g')$(grep -qx auto "$OC_STATE/notes-dirs" && printf '%s' ' y cualquier vault o grafo nuevo que aparezca en `~/Sync`').
 - Busca por significado con \`memory_search\`: las notas están indexadas en tu memoria.
 - Usa el MCP \`notas\` para leer, crear y editar. Para **mover o renombrar** usa siempre \`obsidian_move_note\` (actualiza los enlaces); nunca \`mv\`.
 - Edita pasando el \`etag\` de la última lectura como \`if_match\`. Si responde REVISION_CONFLICT, la nota cambió (p. ej. por la sincronización): vuelve a leerla.
@@ -755,7 +794,9 @@ PY
         [ "$${OPENCLAW_DESKTOP:-false}" = "true" ] && ws_integ="$ws_integ, un escritorio propio que puede manejar (panel Desktop de la UI)"
         [ -n "$${NVIDIA_API_KEY:-}" ] && ws_integ="$ws_integ, los modelos gratuitos de NVIDIA (servicio externo: avisa de que NVIDIA puede usar lo que se le envíe y que no conviene usarlos con datos personales o confidenciales)"
         [ "$${SYNCTHING_ENABLED:-false}" = "true" ] && ws_integ="$ws_integ, Syncthing" && ws_todo="$ws_todo Para enlazar Syncthing con sus equipos, que abra la app *Syncthing* del workspace en Coder (ahí está el ID de este dispositivo)."
-        [ "$${JOPLIN_ENABLED:-false}" = "true" ] && ws_integ="$ws_integ, sus notas de Joplin" && ws_todo="$ws_todo Si Joplin aún no está sincronizado, que abra la app *Completar configuración* del workspace en Coder."
+        [ "$${JOPLIN_ENABLED:-false}" = "true" ] && ws_integ="$ws_integ, sus notas de Joplin"
+        [ "$${JOPLIN_ENABLED:-false}" = "true" ] && [ "$${JOPLIN_SYNC_MODE:-server}" = "server" ] && ws_todo="$ws_todo Si Joplin aún no está sincronizado, que abra la app *Completar configuración* del workspace en Coder."
+        [ "$${JOPLIN_ENABLED:-false}" = "true" ] && [ "$${JOPLIN_SYNC_MODE:-server}" = "syncthing" ] && ws_todo="$ws_todo Para Joplin, que comparta con Syncthing la carpeta \`$${JOPLIN_SYNC_DIR:-Sync/Joplin}\` que usa Joplin en sus dispositivos (destino *Sistema de archivos*)."
         cat >> "$oc_bootstrap" <<BOOTEXTRA
 
 <!-- makespace:bootstrap -->
@@ -927,6 +968,8 @@ OPENCLAWSTOP
     SYNCTHING_ENABLED              = tostring(local.syncthing_enabled)
     SYNCTHING_UI_PORT              = tostring(local.syncthing_ui_port)
     JOPLIN_ENABLED                 = tostring(local.joplin_enabled)
+    JOPLIN_SYNC_MODE               = local.joplin_sync_mode
+    JOPLIN_SYNC_DIR                = local.joplin_sync_dir
     JOPLIN_SERVER_URL              = local.joplin_server_url
     JOPLIN_EMAIL                   = local.joplin_email
     OPENCLAW_GATEWAY_TOKEN         = local.openclaw_gateway_token
@@ -1281,23 +1324,43 @@ JOPLINMCP
 ${local.joplin_setup_script}
 JOPLINSETUP
       chmod 755 "$HOME/.local/share/joplin-svc/run.sh" "$HOME/.local/share/joplin-svc/mcp.sh" "$HOME/.local/bin/openclaw-joplin-setup"
-      # Servidor y usuario de los parámetros de Coder: solo se aplican cuando
-      # cambian respecto a la última vez, para no pisar lo que el usuario haya
-      # cambiado desde la app "Completar configuración". La contraseña se
-      # conserva siempre (nunca viene de Coder).
-      jcfg="$HOME/.joplin-server-config"
-      jstamp="$HOME/.local/state/openclaw/joplin-params.applied"
-      jwant="$${JOPLIN_SERVER_URL:-}|$${JOPLIN_EMAIL:-}"
-      if [ -n "$${JOPLIN_SERVER_URL:-}" ] && [ -n "$${JOPLIN_EMAIL:-}" ] && [ "$(cat "$jstamp" 2>/dev/null)" != "$jwant" ]; then
-        jpw=$( { [ -f "$jcfg" ] && grep -m1 '^JOPLIN_PASSWORD=' "$jcfg" | cut -d= -f2-; } || true)
-        ( umask 077; printf 'JOPLIN_SERVER_URL=%s\nJOPLIN_EMAIL=%s\nJOPLIN_PASSWORD=%s\n' "$JOPLIN_SERVER_URL" "$JOPLIN_EMAIL" "$jpw" > "$jcfg" )
-        unset jpw
-        mkdir -p "$(dirname "$jstamp")"; printf '%s\n' "$jwant" > "$jstamp"
-        # Cuenta o servidor nuevos: hay que volver a sincronizar desde la app.
-        rm -f "$HOME/.local/state/openclaw/joplin-setup.ok"
+      # Modo "Carpeta de Syncthing": destino "Sistema de archivos" (sync.target
+      # 2) en esa carpeta; sin contraseña ni paso manual. Solo se escribe si
+      # cambia (cada "joplin config" arranca Joplin, ~1-2 s).
+      if [ "$${JOPLIN_SYNC_MODE:-server}" = "syncthing" ] && command -v joplin >/dev/null 2>&1; then
+        jdir="$${JOPLIN_SYNC_DIR:-Sync/Joplin}"
+        case "$jdir" in /*) ;; *) jdir="$HOME/$jdir" ;; esac
+        mkdir -p "$jdir"
+        if [ "$(joplin config sync.target 2>/dev/null | sed -n 's/^sync.target = \([0-9]*\).*/\1/p')" != "2" ] \
+          || [ "$(joplin config sync.2.path 2>/dev/null | sed 's/^sync.2.path = //')" != "$jdir" ]; then
+          joplin config sync.target 2 >/dev/null && joplin config sync.2.path "$jdir" >/dev/null \
+            || echo "WARN: no se pudo configurar la sincronización de Joplin con $jdir." >&2
+          joplin config locale es_ES >/dev/null 2>&1 || true
+        fi
       fi
-      if ! grep -q '^JOPLIN_PASSWORD=.' "$jcfg" 2>/dev/null; then
-        echo "INFO: Joplin sin contraseña: complétalo en la app 'Completar configuración'." >&2
+      # Modo "Joplin Server": servidor y usuario de los parámetros de Coder; solo
+      # se aplican cuando cambian respecto a la última vez, para no pisar lo que
+      # el usuario haya cambiado desde la app "Completar configuración". La
+      # contraseña se conserva siempre (nunca viene de Coder).
+      if [ "$${JOPLIN_SYNC_MODE:-server}" = "server" ]; then
+        # Si se vuelve de la carpeta de Syncthing, hay que repetir el paso manual.
+        if command -v joplin >/dev/null 2>&1 && [ "$(joplin config sync.target 2>/dev/null | sed -n 's/^sync.target = \([0-9]*\).*/\1/p')" = "2" ]; then
+          rm -f "$HOME/.local/state/openclaw/joplin-setup.ok"
+        fi
+        jcfg="$HOME/.joplin-server-config"
+        jstamp="$HOME/.local/state/openclaw/joplin-params.applied"
+        jwant="$${JOPLIN_SERVER_URL:-}|$${JOPLIN_EMAIL:-}"
+        if [ -n "$${JOPLIN_SERVER_URL:-}" ] && [ -n "$${JOPLIN_EMAIL:-}" ] && [ "$(cat "$jstamp" 2>/dev/null)" != "$jwant" ]; then
+          jpw=$( { [ -f "$jcfg" ] && grep -m1 '^JOPLIN_PASSWORD=' "$jcfg" | cut -d= -f2-; } || true)
+          ( umask 077; printf 'JOPLIN_SERVER_URL=%s\nJOPLIN_EMAIL=%s\nJOPLIN_PASSWORD=%s\n' "$JOPLIN_SERVER_URL" "$JOPLIN_EMAIL" "$jpw" > "$jcfg" )
+          unset jpw
+          mkdir -p "$(dirname "$jstamp")"; printf '%s\n' "$jwant" > "$jstamp"
+          # Cuenta o servidor nuevos: hay que volver a sincronizar desde la app.
+          rm -f "$HOME/.local/state/openclaw/joplin-setup.ok"
+        fi
+        if ! grep -q '^JOPLIN_PASSWORD=.' "$jcfg" 2>/dev/null; then
+          echo "INFO: Joplin sin contraseña: complétalo en la app 'Completar configuración'." >&2
+        fi
       fi
     fi
   EOT

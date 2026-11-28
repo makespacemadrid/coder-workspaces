@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 set -u
 
-# Joplin CLI: Data API local y sincronización periódica con Joplin Server.
+# Joplin CLI: Data API local y sincronización periódica (Joplin Server o la
+# carpeta de Syncthing, según sync.target).
 export PATH="$HOME/.npm-global/bin:$HOME/.local/bin:$PATH"
 service_dir="$(cd "$(dirname "$0")" && pwd)"
 cd "$service_dir"

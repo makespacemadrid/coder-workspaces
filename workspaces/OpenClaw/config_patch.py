@@ -14,7 +14,8 @@ Entradas (variables de entorno):
   TARGET_MODEL    modelo por defecto ya resuelto (provider/modelo) o vacío
   TELEGRAM_BOT_TOKEN, TELEGRAM_ALLOWED_USERS, JOPLIN_ENABLED
   NVIDIA_API_KEY, OPENCLAW_DESKTOP
-  NOTES_DIRS      carpetas de notas separadas por comas (relativas al HOME)
+  NOTES_DIRS      carpetas de notas separadas por comas (relativas al HOME);
+                  "auto" = vaults de Obsidian y grafos de Logseq en ~/Sync
   OPENCLAW_CONFIG_PATH  (por defecto ~/.openclaw/openclaw.json)
 Salida: el parche JSON por stdout; avisos por stderr. Además escribe las
 carpetas de notas resueltas en ~/.local/state/openclaw/notes-dirs (las lee el
@@ -218,11 +219,31 @@ elif current_get("desktop", "host", "managed") is True:
 # Las entradas de extraPaths que no puso la plantilla se conservan.
 home = Path.home().resolve()
 notes_state = Path.home() / ".local/state/openclaw/notes-dirs"
-prev_notes = [l for l in (notes_state.read_text(encoding="utf-8").splitlines() if notes_state.exists() else []) if l]
-notes = []
+prev_notes = [l for l in (notes_state.read_text(encoding="utf-8").splitlines() if notes_state.exists() else []) if l and l != "auto"]
+sync_root = home / "Sync"
+
+
+def is_notes_dir(d):
+    """Vault de Obsidian o grafo de Logseq; no la carpeta de sync de Joplin."""
+    if (d / "info.json").is_file() and (d / ".resource").is_dir():
+        return False
+    return (d / ".obsidian").is_dir() or (d / "logseq" / "config.edn").is_file()
+
+
+notes, notes_auto = [], False
 for raw in env("NOTES_DIRS").split(","):
     raw = raw.strip().rstrip("/")
     if not raw:
+        continue
+    if raw == "auto":
+        # Vaults y grafos en ~/Sync (una carpeta de Syncthing por vault/grafo).
+        # Lo que se sincronice después entra en el MCP al conectar y en la
+        # búsqueda en el siguiente arranque.
+        notes_auto = True
+        if sync_root.is_dir():
+            for d in sorted(sync_root.iterdir()):
+                if d.is_dir() and not d.is_symlink() and not d.name.startswith(".") and is_notes_dir(d) and str(d) not in notes:
+                    notes.append(str(d))
         continue
     path = Path(raw).expanduser()
     path = (path if path.is_absolute() else home / path).resolve()
@@ -236,8 +257,8 @@ def note_entry(d):
     logseq = (Path(d) / "logseq" / "config.edn").exists()
     return {"path": d, "pattern": "{pages,journals}/**/*.md" if logseq else "**/*.md", "evergreen": True}
 
-if notes or prev_notes:
-    if notes:
+if notes or prev_notes or notes_auto:
+    if notes or notes_auto:
         patch.setdefault("mcp", {}).setdefault("servers", {})["notas"] = {
             "command": str(Path.home() / ".local/bin/openclaw-notes-mcp"), "connectionTimeoutMs": 30000}
     else:
@@ -245,12 +266,14 @@ if notes or prev_notes:
     if config_readable:
         extra = current_get("memory", "search", "extraPaths") or []
         keep = [e for e in extra if (e if isinstance(e, str) else (e or {}).get("path")) not in prev_notes]
-        patch.setdefault("memory", {}).setdefault("search", {})["extraPaths"] = (keep + [note_entry(d) for d in notes]) or None
+        wanted = keep + [note_entry(d) for d in notes]
+        if wanted != extra:
+            patch.setdefault("memory", {}).setdefault("search", {})["extraPaths"] = wanted or None
     else:
         print("WARN: openclaw.json no es JSON estricto; no se tocan memory.search.extraPaths.", file=sys.stderr)
     notes_state.parent.mkdir(parents=True, exist_ok=True)
-    if notes:
-        notes_state.write_text("".join(d + "\n" for d in notes), encoding="utf-8")
+    if notes or notes_auto:
+        notes_state.write_text("".join(d + "\n" for d in (["auto"] if notes_auto else []) + notes), encoding="utf-8")
     else:
         notes_state.unlink(missing_ok=True)
 

@@ -5,8 +5,17 @@ set -euo pipefail
 export PATH="$HOME/.npm-global/bin:$HOME/.local/bin:$PATH"
 service_dir="$(cd "$(dirname "$0")" && pwd)"
 
-if [ ! -s "$HOME/.joplin-server-config" ] || ! grep -q '^JOPLIN_PASSWORD=.' "$HOME/.joplin-server-config"; then
-  echo "Joplin no está configurado: ejecuta 'openclaw-joplin-setup' en una terminal del workspace." >&2
+# Joplin Server (sync.target 9) necesita la contraseña guardada; la carpeta de
+# Syncthing (sync.target 2, "Sistema de archivos") no.
+sync_target="$(joplin config sync.target 2>/dev/null | sed -n 's/^sync.target = \([0-9]*\).*/\1/p' || true)"
+if [ "$sync_target" = "2" ]; then
+  sync_dir="$(joplin config sync.2.path 2>/dev/null | sed 's/^sync.2.path = //' || true)"
+  if [ ! -d "$sync_dir" ]; then
+    echo "La carpeta de sincronización de Joplin ($sync_dir) no existe: compártela con Syncthing." >&2
+    exit 1
+  fi
+elif [ ! -s "$HOME/.joplin-server-config" ] || ! grep -q '^JOPLIN_PASSWORD=.' "$HOME/.joplin-server-config"; then
+  echo "Joplin no está configurado: guarda la contraseña en la app 'Completar configuración' (o ejecuta 'openclaw-joplin-setup')." >&2
   exit 1
 fi
 
