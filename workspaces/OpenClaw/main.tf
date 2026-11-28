@@ -62,30 +62,6 @@ data "coder_parameter" "openclaw_public_gateway" {
   order        = 20
 }
 
-data "coder_parameter" "nvidia" {
-  name         = "13_nvidia_enabled"
-  display_name = "Modelos de NVIDIA"
-  description  = "Añade los modelos gratuitos de build.nvidia.com (Nemotron, Kimi…) además de Ocabra. **Aviso:** es un servicio externo y gratuito; NVIDIA puede guardar y usar lo que le envíes (conversaciones, ficheros, resultados de herramientas) según sus condiciones. No lo uses con datos personales, de terceros o confidenciales."
-  icon         = "/emojis/26a0.png"
-  type         = "bool"
-  form_type    = "switch"
-  default      = false
-  mutable      = true
-  order        = 25
-}
-
-data "coder_parameter" "nvidia_api_key" {
-  count        = data.coder_parameter.nvidia.value ? 1 : 0
-  name         = "13_nvidia_api_key"
-  display_name = "API key de NVIDIA"
-  description  = "Créala en https://build.nvidia.com/settings/api-keys. Para usar un modelo de NVIDIA por defecto, pon en *Modelo por defecto* algo como `nvidia/nvidia/nemotron-3-ultra-550b-a55b`."
-  type         = "string"
-  default      = ""
-  mutable      = true
-  order        = 26
-  styling      = jsonencode({ mask_input = true, placeholder = "nvapi-..." })
-}
-
 data "coder_parameter" "telegram" {
   name         = "07_telegram_enabled"
   display_name = "Telegram"
@@ -173,7 +149,7 @@ data "coder_parameter" "joplin_email" {
 data "coder_parameter" "advanced" {
   name         = "90_advanced"
   display_name = "Opciones avanzadas"
-  description  = "Directorio de trabajo, autoarranque y clave de Ocabra."
+  description  = "Directorio de trabajo, autoarranque, clave de Ocabra y modelos de NVIDIA."
   icon         = "/emojis/2699-fe0f.png"
   type         = "bool"
   form_type    = "switch"
@@ -236,6 +212,31 @@ data "coder_parameter" "ocabra_key_value" {
   mutable      = true
   order        = 94
   styling      = jsonencode({ mask_input = true, placeholder = "sk-..." })
+}
+
+data "coder_parameter" "nvidia" {
+  count        = data.coder_parameter.advanced.value ? 1 : 0
+  name         = "13_nvidia_enabled"
+  display_name = "Modelos de NVIDIA"
+  description  = "Añade los modelos gratuitos de build.nvidia.com (Nemotron, Kimi…) además de Ocabra. **Aviso:** es un servicio externo y gratuito; NVIDIA puede guardar y usar lo que le envíes (conversaciones, ficheros, resultados de herramientas) según sus condiciones. No lo uses con datos personales, de terceros o confidenciales."
+  icon         = "/emojis/26a0.png"
+  type         = "bool"
+  form_type    = "switch"
+  default      = false
+  mutable      = true
+  order        = 95
+}
+
+data "coder_parameter" "nvidia_api_key" {
+  count        = (data.coder_parameter.advanced.value && try(data.coder_parameter.nvidia[0].value, false)) ? 1 : 0
+  name         = "13_nvidia_api_key"
+  display_name = "API key de NVIDIA"
+  description  = "Créala en https://build.nvidia.com/settings/api-keys. Para usar un modelo de NVIDIA por defecto, pon en *Modelo por defecto* algo como `nvidia/nvidia/nemotron-3-ultra-550b-a55b`."
+  type         = "string"
+  default      = ""
+  mutable      = true
+  order        = 96
+  styling      = jsonencode({ mask_input = true, placeholder = "nvapi-..." })
 }
 
 locals {
