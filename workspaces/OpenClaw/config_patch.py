@@ -198,4 +198,14 @@ if env("JOPLIN_ENABLED") == "true":
 elif current_get("mcp", "servers", "joplin") is not None:
     patch["mcp"] = {"servers": {"joplin": None}}
 
+# Escritorio para el agente: el gateway supervisa un TigerVNC/XFCE en loopback
+# (arranca al primer uso) y el plugin cua-computer lo controla. Al desactivarlo
+# solo se deshace lo que pusimos nosotros (managed), no un escritorio propio.
+if env("OPENCLAW_DESKTOP") == "true":
+    patch["desktop"] = {"host": {"enabled": True, "managed": True}}
+    patch.setdefault("plugins", {}).setdefault("entries", {})["cua-computer"] = {"enabled": True}
+elif current_get("desktop", "host", "managed") is True:
+    patch["desktop"] = {"host": {"enabled": False, "managed": None}}
+    patch.setdefault("plugins", {}).setdefault("entries", {})["cua-computer"] = {"enabled": False}
+
 json.dump(patch, sys.stdout, ensure_ascii=False)

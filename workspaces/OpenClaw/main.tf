@@ -149,7 +149,7 @@ data "coder_parameter" "joplin_email" {
 data "coder_parameter" "advanced" {
   name         = "90_advanced"
   display_name = "Opciones avanzadas"
-  description  = "Directorio de trabajo, autoarranque, clave de Ocabra y modelos de NVIDIA."
+  description  = "Directorio de trabajo, autoarranque, clave de Ocabra, modelos de NVIDIA y escritorio para el agente."
   icon         = "/emojis/2699-fe0f.png"
   type         = "bool"
   form_type    = "switch"
@@ -237,6 +237,19 @@ data "coder_parameter" "nvidia_api_key" {
   mutable      = true
   order        = 96
   styling      = jsonencode({ mask_input = true, placeholder = "nvapi-..." })
+}
+
+data "coder_parameter" "openclaw_desktop" {
+  count        = data.coder_parameter.advanced.value ? 1 : 0
+  name         = "14_openclaw_desktop"
+  display_name = "Escritorio para el agente (experimental)"
+  description  = "Da a OpenClaw un escritorio XFCE propio que puede ver y manejar (ratón, teclado, ventanas, navegador) con la herramienta `computer`. Lo ves y lo puedes usar en el panel **Desktop** de la OpenClaw UI. Arranca al usarlo y se para solo; cada acción manda una captura al modelo, así que consume bastante contexto. Instala ~50 paquetes en cada arranque (en paralelo)."
+  icon         = "/emojis/1f5a5-fe0f.png"
+  type         = "bool"
+  form_type    = "switch"
+  default      = false
+  mutable      = true
+  order        = 97
 }
 
 locals {
@@ -696,6 +709,7 @@ PY
         ws_todo=""
         [ "$${OPENCLAW_PUBLIC_GATEWAY:-false}" = "true" ] && ws_integ="$ws_integ, acceso desde el móvil (app *Conectar móvil* en Coder)"
         [ -n "$${TELEGRAM_BOT_TOKEN:-}" ] && ws_integ="$ws_integ, un bot de Telegram"
+        [ "$${OPENCLAW_DESKTOP:-false}" = "true" ] && ws_integ="$ws_integ, un escritorio propio que puede manejar (panel Desktop de la UI)"
         [ -n "$${NVIDIA_API_KEY:-}" ] && ws_integ="$ws_integ, los modelos gratuitos de NVIDIA (servicio externo: avisa de que NVIDIA puede usar lo que se le envíe y que no conviene usarlos con datos personales o confidenciales)"
         [ "$${SYNCTHING_ENABLED:-false}" = "true" ] && ws_integ="$ws_integ, Syncthing" && ws_todo="$ws_todo Para enlazar Syncthing con sus equipos, que abra la app *Syncthing* del workspace en Coder (ahí está el ID de este dispositivo)."
         [ "$${JOPLIN_ENABLED:-false}" = "true" ] && ws_integ="$ws_integ, sus notas de Joplin" && ws_todo="$ws_todo Si Joplin aún no está sincronizado, que abra la app *Completar configuración* del workspace en Coder."
@@ -863,6 +877,7 @@ OPENCLAWSTOP
     OPENCLAW_PUBLIC_WS_URL         = local.openclaw_public_ws_url
     OPENCLAW_PUBLIC_GATEWAY        = tostring(local.openclaw_public_gateway)
     TELEGRAM_BOT_TOKEN             = trimspace(try(data.coder_parameter.telegram_bot_token[0].value, ""))
+    OPENCLAW_DESKTOP               = tostring(try(data.coder_parameter.openclaw_desktop[0].value, false))
     NVIDIA_API_KEY                 = trimspace(try(data.coder_parameter.nvidia_api_key[0].value, ""))
     TELEGRAM_ALLOWED_USERS         = replace(trimspace(try(data.coder_parameter.telegram_allowed_users[0].value, "")), " ", "")
     SYNCTHING_ENABLED              = tostring(local.syncthing_enabled)
@@ -1051,6 +1066,17 @@ case "$1" in
 esac
 MAGICK
       chmod 755 "$HOME/.local/bin/magick"
+    fi
+
+    # Escritorio para el agente: el gateway arranca y supervisa un TigerVNC/XFCE
+    # solo en loopback cuando se usa (desktop.host.managed). XFCE mínimo
+    # (sesión, ventanas, panel, fondo y terminal). Con apt en cada arranque,
+    # en paralelo: el gateway no lo necesita hasta la primera acción.
+    if [ "$${OPENCLAW_DESKTOP:-false}" = "true" ] && ! command -v Xtigervnc >/dev/null 2>&1; then
+      { sudo apt-get update -qq && sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
+          tigervnc-standalone-server tigervnc-tools dbus-daemon \
+          xfce4-session xfwm4 xfce4-panel xfdesktop4 xfce4-terminal; } >/dev/null 2>&1 \
+        || echo "WARN: no se pudieron instalar los paquetes del escritorio del agente." >&2
     fi
 
     # Homebrew en HOME persistente para skills/plugins opcionales de OpenClaw.
