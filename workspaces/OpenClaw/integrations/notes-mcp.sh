@@ -1,11 +1,18 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# MCP "notas": obsidian-mcp sobre las carpetas de notas (Obsidian o Logseq en
-# Markdown) del parámetro "Carpetas de notas". Las carpetas se leen al conectar,
-# así que una carpeta que Syncthing termina de crear entra en la siguiente
-# conexión sin reiniciar el gateway.
-conf="$HOME/.local/state/openclaw/notes-dirs"
+# MCP "obsidian" o "logseq": obsidian-mcp sobre los vaults de Obsidian o los
+# grafos de Logseq en Markdown de los parámetros del workspace.
+# Uso: openclaw-notes-mcp obsidian|logseq
+# Las carpetas se leen al conectar, así que una carpeta que Syncthing termina
+# de crear entra en la siguiente conexión sin reiniciar el gateway.
+kind="${1:-}"
+case "$kind" in
+  obsidian) label="vault de Obsidian" ;;
+  logseq) label="grafo de Logseq" ;;
+  *) echo "Uso: openclaw-notes-mcp obsidian|logseq" >&2; exit 2 ;;
+esac
+conf="$HOME/.local/state/openclaw/notes-dirs-$kind"
 bin="$HOME/.local/share/notes-mcp/node_modules/.bin/obsidian-mcp"
 
 if [ ! -x "$bin" ]; then
@@ -13,12 +20,23 @@ if [ ! -x "$bin" ]; then
   exit 1
 fi
 
-# Carpetas a usar: las del fichero y, con "auto", los vaults de Obsidian y
-# grafos de Logseq de ~/Sync (misma regla que config_patch.py; la carpeta de
-# sincronización de Joplin no son notas legibles y se excluye).
-is_notes_dir() {
+if [ ! -s "$conf" ]; then
+  echo "No hay carpetas configuradas para $kind (¿está activado en los parámetros del workspace?)." >&2
+  exit 1
+fi
+
+# Carpetas a usar: las del fichero y, con "auto", las de ~/Sync de este tipo
+# (misma regla que config_patch.py). Un grafo de Logseq se reconoce por
+# logseq/config.edn; un vault de Obsidian por .obsidian sin eso (este wrapper
+# crea .obsidian también en los grafos). La carpeta de sincronización de
+# Joplin no son notas legibles y se excluye.
+is_kind_dir() {
   [ -f "$1/info.json" ] && [ -d "$1/.resource" ] && return 1
-  [ -d "$1/.obsidian" ] || [ -f "$1/logseq/config.edn" ]
+  if [ "$kind" = "logseq" ]; then
+    [ -f "$1/logseq/config.edn" ]
+  else
+    [ -d "$1/.obsidian" ] && [ ! -f "$1/logseq/config.edn" ]
+  fi
 }
 dirs=""
 add_dir() {
@@ -35,7 +53,7 @@ while IFS= read -r line; do
   if [ "$line" = "auto" ]; then
     for d in "$HOME"/Sync/*/; do
       d="${d%/}"
-      [ -d "$d" ] && [ ! -L "$d" ] && is_notes_dir "$d" && add_dir "$d"
+      [ -d "$d" ] && [ ! -L "$d" ] && is_kind_dir "$d" && add_dir "$d"
     done
   else
     add_dir "$line"
@@ -65,7 +83,7 @@ while IFS= read -r dir; do
   # Id del vault: nombre de la carpeta en minúsculas (letras, dígitos, _ y -,
   # empezando por letra), único.
   id=$(basename "$dir" | tr '[:upper:]' '[:lower:]' | sed 's/[^a-z0-9_-]/-/g; s/^[^a-z]*//' | cut -c1-40)
-  [ -n "$id" ] || id="notas"
+  [ -n "$id" ] || id="$kind"
   base="$id"; n=2
   while [ "$ids" != "${ids#* "$id" }" ]; do id="$base-$n"; n=$((n + 1)); done
   ids="$ids$id "
@@ -75,7 +93,7 @@ $dirs
 DIRS
 
 if [ "$#" -eq 0 ]; then
-  echo "Ninguna carpeta de notas disponible: comparte tu vault o grafo con Syncthing (va a ~/Sync) o revisa 'Carpetas de notas'." >&2
+  echo "Ningún $label disponible: compártelo con Syncthing (va a ~/Sync) o revisa las rutas en los parámetros del workspace." >&2
   exit 1
 fi
 

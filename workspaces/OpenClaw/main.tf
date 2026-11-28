@@ -180,11 +180,11 @@ data "coder_parameter" "joplin_email" {
   styling      = jsonencode({ placeholder = "tu@email" })
 }
 
-data "coder_parameter" "notes" {
-  name         = "15_notes_enabled"
-  display_name = "Segundo cerebro (Obsidian / Logseq)"
-  description  = "Da al agente tus notas de Obsidian o Logseq (en Markdown): herramientas MCP para leer, editar y mover notas sin romper enlaces, y búsqueda por significado con la memoria de OpenClaw. Sincroniza antes las carpetas con *Syncthing*."
-  icon         = "/emojis/1f9e0.png"
+data "coder_parameter" "obsidian" {
+  name         = "19_obsidian_enabled"
+  display_name = "Obsidian"
+  description  = "Da al agente tus vaults de Obsidian (MCP sobre los ficheros, sin la app): leer, buscar, editar y mover notas sin romper enlaces, y búsqueda por significado. Comparte antes el vault con *Syncthing*."
+  icon         = "/emojis/1f48e.png"
   type         = "bool"
   form_type    = "switch"
   default      = false
@@ -192,15 +192,39 @@ data "coder_parameter" "notes" {
   order        = 55
 }
 
-data "coder_parameter" "notes_dirs" {
-  count        = data.coder_parameter.notes.value ? 1 : 0
-  name         = "16_notes_dirs"
-  display_name = "Carpetas de notas"
-  description  = "`auto` usa todos los vaults de Obsidian y grafos de Logseq que haya en `~/Sync`. También admite rutas dentro de tu HOME separadas por comas (y `auto` entre ellas)."
+data "coder_parameter" "obsidian_dirs" {
+  count        = data.coder_parameter.obsidian.value ? 1 : 0
+  name         = "20_obsidian_dirs"
+  display_name = "Vaults de Obsidian"
+  description  = "`auto` usa todos los vaults (carpetas con `.obsidian`) que haya en `~/Sync`. También admite rutas dentro de tu HOME separadas por comas (y `auto` entre ellas)."
   type         = "string"
   default      = "auto"
   mutable      = true
   order        = 56
+  styling      = jsonencode({ placeholder = "auto" })
+}
+
+data "coder_parameter" "logseq" {
+  name         = "21_logseq_enabled"
+  display_name = "Logseq"
+  description  = "Da al agente tus grafos de Logseq **en Markdown** (los de base de datos no): leer, buscar, editar y mover páginas sin romper enlaces, y búsqueda por significado. Comparte antes el grafo con *Syncthing*."
+  icon         = "/emojis/1f9e0.png"
+  type         = "bool"
+  form_type    = "switch"
+  default      = false
+  mutable      = true
+  order        = 57
+}
+
+data "coder_parameter" "logseq_dirs" {
+  count        = data.coder_parameter.logseq.value ? 1 : 0
+  name         = "22_logseq_dirs"
+  display_name = "Grafos de Logseq"
+  description  = "`auto` usa todos los grafos (carpetas con `logseq/config.edn`) que haya en `~/Sync`. También admite rutas dentro de tu HOME separadas por comas (y `auto` entre ellas)."
+  type         = "string"
+  default      = "auto"
+  mutable      = true
+  order        = 58
   styling      = jsonencode({ placeholder = "auto" })
 }
 
@@ -360,7 +384,8 @@ locals {
   syncthing_enabled            = data.coder_parameter.syncthing.value
   syncthing_ui_port            = 18384
   joplin_enabled               = data.coder_parameter.joplin.value
-  notes_dirs                   = data.coder_parameter.notes.value ? coalesce(trimspace(try(data.coder_parameter.notes_dirs[0].value, "")), "auto") : ""
+  obsidian_dirs                = data.coder_parameter.obsidian.value ? coalesce(trimspace(try(data.coder_parameter.obsidian_dirs[0].value, "")), "auto") : ""
+  logseq_dirs                  = data.coder_parameter.logseq.value ? coalesce(trimspace(try(data.coder_parameter.logseq_dirs[0].value, "")), "auto") : ""
   joplin_sync_mode             = local.joplin_enabled ? try(data.coder_parameter.joplin_sync_mode[0].value, "server") : "server"
   joplin_sync_dir              = coalesce(trimspace(try(data.coder_parameter.joplin_sync_dir[0].value, "")), "Sync/Joplin")
   joplin_server_url            = trimspace(try(data.coder_parameter.joplin_server_url[0].value, ""))
@@ -716,7 +741,7 @@ sys.exit(0 if isinstance(node, list) else 1)' "$patch_file" "$rp" 2>>"$OC_CFG_LO
       # (necesita el gateway parado, que en el arranque aún no corre).
       if [ -n "$${OPENAI_API_KEY:-}" ] && [ -n "$${OPENAI_BASE_URL:-}" ]; then
         mem_marker="$OC_STATE/memory-embeddings"
-        mem_want="recomendado-embedding@$OPENAI_BASE_URL|$(tr '\n' ',' < "$OC_STATE/notes-dirs" 2>/dev/null)"
+        mem_want="recomendado-embedding@$OPENAI_BASE_URL|$(cat "$OC_STATE/notes-dirs-obsidian" "$OC_STATE/notes-dirs-logseq" 2>/dev/null | tr '\n' ',')"
         if [ "$(cat "$mem_marker" 2>/dev/null)" != "$mem_want" ]; then
           if timeout 300 openclaw memory index --force --agent main >/dev/null 2>&1; then
             printf '%s\n' "$mem_want" > "$mem_marker"
@@ -758,16 +783,33 @@ PERSONA
             OC_PERSONA="$OC_PERSONA La sincronización va por la carpeta de Syncthing \`$${JOPLIN_SYNC_DIR:-Sync/Joplin}\` (formato interno de Joplin): no edites ni leas esos ficheros directamente, usa siempre el MCP."
           fi
         fi
-        if [ -s "$OC_STATE/notes-dirs" ]; then
+        # Notas de Obsidian / Logseq: carpetas que resolvió config_patch.py.
+        notes_list() {
+          nl_dirs=$(grep -vx auto "$1" | sed 's/.*/`&`/' | paste -sd, - | sed 's/,/, /g')
+          printf '%s' "$nl_dirs"
+          if grep -qx auto "$1"; then
+            [ -n "$nl_dirs" ] && printf ' y'
+            printf '%s' " cualquier $2 nuevo que aparezca en \`~/Sync\`"
+          fi
+          return 0
+        }
+        if [ -s "$OC_STATE/notes-dirs-obsidian" ] || [ -s "$OC_STATE/notes-dirs-logseq" ]; then
           OC_PERSONA="$OC_PERSONA
 
-## Notas del usuario (segundo cerebro)
-Carpetas (Obsidian o Logseq en Markdown, sincronizadas con sus dispositivos): $(grep -vx auto "$OC_STATE/notes-dirs" | sed 's/.*/`&`/' | paste -sd, - | sed 's/,/, /g')$(grep -qx auto "$OC_STATE/notes-dirs" && printf '%s' ' y cualquier vault o grafo nuevo que aparezca en `~/Sync`').
-- Busca por significado con \`memory_search\`: las notas están indexadas en tu memoria.
-- Usa el MCP \`notas\` para leer, crear y editar. Para **mover o renombrar** usa siempre \`obsidian_move_note\` (actualiza los enlaces); nunca \`mv\`.
+## Notas del usuario (segundo cerebro)"
+          if [ -s "$OC_STATE/notes-dirs-obsidian" ]; then
+            OC_PERSONA="$OC_PERSONA
+- **Obsidian** (MCP \`obsidian\`): $(notes_list "$OC_STATE/notes-dirs-obsidian" vault). Frontmatter YAML y \`[[enlaces]]\`."
+          fi
+          if [ -s "$OC_STATE/notes-dirs-logseq" ]; then
+            OC_PERSONA="$OC_PERSONA
+- **Logseq** (MCP \`logseq\`, grafos en Markdown): $(notes_list "$OC_STATE/notes-dirs-logseq" grafo). Cada línea es un bloque (\`- \`); las propiedades son \`clave:: valor\` y las etiquetas van en \`tags::\` o como \`#etiqueta\` (no uses las herramientas de etiquetas en modo frontmatter); páginas en \`pages/\` y diario en \`journals/AAAA_MM_DD.md\`."
+          fi
+          OC_PERSONA="$OC_PERSONA
+- Están sincronizadas con los dispositivos del usuario. Busca por significado con \`memory_search\`: están indexadas en tu memoria.
+- Lee, crea y edita con su MCP. Para **mover o renombrar** usa siempre \`obsidian_move_note\` (actualiza los enlaces); nunca \`mv\`.
 - Edita pasando el \`etag\` de la última lectura como \`if_match\`. Si responde REVISION_CONFLICT, la nota cambió (p. ej. por la sincronización): vuelve a leerla.
 - Lo nuevo va a la carpeta de entrada del usuario (p. ej. \`Inbox/\`) o a la nota diaria. No reorganices carpetas, no renombres ni borres notas sin que te lo pidan.
-- Logseq: cada línea es un bloque (\`- \`), las propiedades son \`clave:: valor\`, las páginas están en \`pages/\` y el diario en \`journals/AAAA_MM_DD.md\`. Obsidian: frontmatter YAML y \`[[enlaces]]\`.
 - Ficheros \`*.sync-conflict-*\` son conflictos de Syncthing: no los borres; avisa al usuario."
         fi
         OC_PERSONA="$OC_PERSONA" python3 - "$oc_agents_md" <<'PY'
@@ -790,7 +832,8 @@ PY
         ws_todo=""
         [ "$${OPENCLAW_PUBLIC_GATEWAY:-false}" = "true" ] && ws_integ="$ws_integ, acceso desde el móvil (app *Conectar móvil* en Coder)"
         [ -n "$${TELEGRAM_BOT_TOKEN:-}" ] && ws_integ="$ws_integ, un bot de Telegram"
-        [ -s "$OC_STATE/notes-dirs" ] && ws_integ="$ws_integ, sus notas de Obsidian/Logseq (MCP y búsqueda por significado)"
+        [ -s "$OC_STATE/notes-dirs-obsidian" ] && ws_integ="$ws_integ, sus vaults de Obsidian"
+        [ -s "$OC_STATE/notes-dirs-logseq" ] && ws_integ="$ws_integ, sus grafos de Logseq"
         [ "$${OPENCLAW_DESKTOP:-false}" = "true" ] && ws_integ="$ws_integ, un escritorio propio que puede manejar (panel Desktop de la UI)"
         [ -n "$${NVIDIA_API_KEY:-}" ] && ws_integ="$ws_integ, los modelos gratuitos de NVIDIA (servicio externo: avisa de que NVIDIA puede usar lo que se le envíe y que no conviene usarlos con datos personales o confidenciales)"
         [ "$${SYNCTHING_ENABLED:-false}" = "true" ] && ws_integ="$ws_integ, Syncthing" && ws_todo="$ws_todo Para enlazar Syncthing con sus equipos, que abra la app *Syncthing* del workspace en Coder (ahí está el ID de este dispositivo)."
@@ -961,7 +1004,8 @@ OPENCLAWSTOP
     OPENCLAW_PUBLIC_WS_URL         = local.openclaw_public_ws_url
     OPENCLAW_PUBLIC_GATEWAY        = tostring(local.openclaw_public_gateway)
     TELEGRAM_BOT_TOKEN             = trimspace(try(data.coder_parameter.telegram_bot_token[0].value, ""))
-    NOTES_DIRS                     = local.notes_dirs
+    OBSIDIAN_DIRS                  = local.obsidian_dirs
+    LOGSEQ_DIRS                    = local.logseq_dirs
     OPENCLAW_DESKTOP               = tostring(try(data.coder_parameter.openclaw_desktop[0].value, false))
     NVIDIA_API_KEY                 = trimspace(try(data.coder_parameter.nvidia_api_key[0].value, ""))
     TELEGRAM_ALLOWED_USERS         = replace(trimspace(try(data.coder_parameter.telegram_allowed_users[0].value, "")), " ", "")
@@ -1166,10 +1210,10 @@ MAGICK
         || echo "WARN: no se pudieron instalar los paquetes del escritorio del agente." >&2
     fi
 
-    # Segundo cerebro: obsidian-mcp (versión probada) en el HOME persistente y
-    # su wrapper, que lee las carpetas al conectar (las escribe config_patch.py
-    # en ~/.local/state/openclaw/notes-dirs).
-    if [ -n "$${NOTES_DIRS:-}" ]; then
+    # Obsidian / Logseq: obsidian-mcp (versión probada) en el HOME persistente
+    # y su wrapper (MCP "obsidian" y "logseq"), que lee las carpetas al
+    # conectar (las escribe config_patch.py en ~/.local/state/openclaw/).
+    if [ -n "$${OBSIDIAN_DIRS:-}$${LOGSEQ_DIRS:-}" ]; then
       notes_mcp_dir="$HOME/.local/share/notes-mcp"
       notes_mcp_ver="2.0.1"
       if [ "$(node -p "require('$notes_mcp_dir/node_modules/obsidian-mcp/package.json').version" 2>/dev/null)" != "$notes_mcp_ver" ]; then
