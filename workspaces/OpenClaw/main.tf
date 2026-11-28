@@ -580,7 +580,21 @@ CFGPATCH
       ( umask 077
         PROVIDER_JSON="$provider_json" TARGET_MODEL="$target_model" \
           python3 "$HOME/.local/bin/openclaw-config-patch" > "$patch_file" 2>>"$OC_CFG_LOG" )
-      if openclaw config patch --file "$patch_file" >/dev/null 2>>"$OC_CFG_LOG"; then
+      # OpenClaw rechaza parches que quiten entradas de un array (o fusiona por
+      # id sin borrar): las listas que generamos completas se reemplazan de forma
+      # explícita. --replace-path falla si la ruta no está en el parche, así que
+      # solo se pasan las presentes como array (sh POSIX: argumentos con set --).
+      set --
+      for rp in models.providers.ocabra.models channels.telegram.allowFrom; do
+        if python3 -c 'import json, sys
+node = json.load(open(sys.argv[1]))
+for key in sys.argv[2].split("."):
+    node = node.get(key) if isinstance(node, dict) else None
+sys.exit(0 if isinstance(node, list) else 1)' "$patch_file" "$rp" 2>>"$OC_CFG_LOG"; then
+          set -- "$@" --replace-path "$rp"
+        fi
+      done
+      if openclaw config patch --file "$patch_file" "$@" >/dev/null 2>>"$OC_CFG_LOG"; then
         rm -f "$patch_file"
       else
         echo "WARN: no se pudo aplicar la configuración de OpenClaw; ver $OC_CFG_LOG (parche en $patch_file)." >&2
