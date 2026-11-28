@@ -62,6 +62,30 @@ data "coder_parameter" "openclaw_public_gateway" {
   order        = 20
 }
 
+data "coder_parameter" "nvidia" {
+  name         = "13_nvidia_enabled"
+  display_name = "Modelos de NVIDIA"
+  description  = "Añade los modelos gratuitos de build.nvidia.com (Nemotron, Kimi…) además de Ocabra. **Aviso:** es un servicio externo y gratuito; NVIDIA puede guardar y usar lo que le envíes (conversaciones, ficheros, resultados de herramientas) según sus condiciones. No lo uses con datos personales, de terceros o confidenciales."
+  icon         = "/emojis/26a0.png"
+  type         = "bool"
+  form_type    = "switch"
+  default      = false
+  mutable      = true
+  order        = 25
+}
+
+data "coder_parameter" "nvidia_api_key" {
+  count        = data.coder_parameter.nvidia.value ? 1 : 0
+  name         = "13_nvidia_api_key"
+  display_name = "API key de NVIDIA"
+  description  = "Créala en https://build.nvidia.com/settings/api-keys. Para usar un modelo de NVIDIA por defecto, pon en *Modelo por defecto* algo como `nvidia/nvidia/nemotron-3-ultra-550b-a55b`."
+  type         = "string"
+  default      = ""
+  mutable      = true
+  order        = 26
+  styling      = jsonencode({ mask_input = true, placeholder = "nvapi-..." })
+}
+
 data "coder_parameter" "telegram" {
   name         = "07_telegram_enabled"
   display_name = "Telegram"
@@ -527,8 +551,15 @@ PY
       if [ -n "$${TELEGRAM_BOT_TOKEN:-}" ]; then
         printf 'TELEGRAM_BOT_TOKEN=%s\n' "$TELEGRAM_BOT_TOKEN" >> "$HOME/.openclaw/.env.tmp"
       fi
+      # Clave de NVIDIA: el proveedor "nvidia" de OpenClaw se activa solo con
+      # NVIDIA_API_KEY en el entorno. Si se quita el parámetro, se borra.
+      grep -v '^NVIDIA_API_KEY=' "$HOME/.openclaw/.env.tmp" > "$HOME/.openclaw/.env.tmp2" || true
+      if [ -n "$${NVIDIA_API_KEY:-}" ]; then
+        printf 'NVIDIA_API_KEY=%s\n' "$NVIDIA_API_KEY" >> "$HOME/.openclaw/.env.tmp2"
+      fi
+      mv "$HOME/.openclaw/.env.tmp2" "$HOME/.openclaw/.env.tmp"
       mv "$HOME/.openclaw/.env.tmp" "$HOME/.openclaw/.env"; chmod 600 "$HOME/.openclaw/.env"
-      # Recuperar variables persistidas (OPENAI_*, TELEGRAM_*).
+      # Recuperar variables persistidas (OPENAI_*, TELEGRAM_*, NVIDIA_*).
       set -a
       . "$HOME/.openclaw/.env"
       set +a
@@ -664,6 +695,7 @@ PY
         ws_todo=""
         [ "$${OPENCLAW_PUBLIC_GATEWAY:-false}" = "true" ] && ws_integ="$ws_integ, acceso desde el móvil (app *Conectar móvil* en Coder)"
         [ -n "$${TELEGRAM_BOT_TOKEN:-}" ] && ws_integ="$ws_integ, un bot de Telegram"
+        [ -n "$${NVIDIA_API_KEY:-}" ] && ws_integ="$ws_integ, los modelos gratuitos de NVIDIA (servicio externo: avisa de que NVIDIA puede usar lo que se le envíe y que no conviene usarlos con datos personales o confidenciales)"
         [ "$${SYNCTHING_ENABLED:-false}" = "true" ] && ws_integ="$ws_integ, Syncthing" && ws_todo="$ws_todo Para enlazar Syncthing con sus equipos, que abra la app *Syncthing* del workspace en Coder (ahí está el ID de este dispositivo)."
         [ "$${JOPLIN_ENABLED:-false}" = "true" ] && ws_integ="$ws_integ, sus notas de Joplin" && ws_todo="$ws_todo Si Joplin aún no está sincronizado, que abra la app *Completar configuración* del workspace en Coder."
         cat >> "$oc_bootstrap" <<BOOTEXTRA
@@ -830,6 +862,7 @@ OPENCLAWSTOP
     OPENCLAW_PUBLIC_WS_URL         = local.openclaw_public_ws_url
     OPENCLAW_PUBLIC_GATEWAY        = tostring(local.openclaw_public_gateway)
     TELEGRAM_BOT_TOKEN             = trimspace(try(data.coder_parameter.telegram_bot_token[0].value, ""))
+    NVIDIA_API_KEY                 = trimspace(try(data.coder_parameter.nvidia_api_key[0].value, ""))
     TELEGRAM_ALLOWED_USERS         = replace(trimspace(try(data.coder_parameter.telegram_allowed_users[0].value, "")), " ", "")
     SYNCTHING_ENABLED              = tostring(local.syncthing_enabled)
     SYNCTHING_UI_PORT              = tostring(local.syncthing_ui_port)

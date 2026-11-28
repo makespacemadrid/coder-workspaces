@@ -103,6 +103,10 @@ else:
 # Modelo por defecto (sin él la Control UI abre "Model Setup").
 target = env("TARGET_MODEL")
 known_providers = set((current_get("models", "providers") or {}).keys()) | ({"ocabra"} if ocabra_models else set())
+# El proveedor "nvidia" de OpenClaw se activa solo con NVIDIA_API_KEY en el
+# entorno, sin entrada en models.providers.
+if env("NVIDIA_API_KEY"):
+    known_providers.add("nvidia")
 if target:
     if target.split("/", 1)[0] in known_providers:
         defaults["model"] = {"primary": target}
