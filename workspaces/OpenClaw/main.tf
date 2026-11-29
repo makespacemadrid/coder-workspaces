@@ -719,7 +719,9 @@ CFGPATCH
       # explícita. --replace-path falla si la ruta no está en el parche, así que
       # solo se pasan las presentes como array (sh POSIX: argumentos con set --).
       set --
-      for rp in models.providers.ocabra.models channels.telegram.allowFrom memory.search.extraPaths; do
+      for rp in models.providers.ocabra.models channels.telegram.allowFrom memory.search.extraPaths \
+        agents.entries.segundo-cerebro.tools.allow agents.entries.segundo-cerebro.tools.deny \
+        agents.entries.segundo-cerebro.memory.search.extraPaths agents.entries.main.tools.deny; do
         if python3 -c 'import json, sys
 node = json.load(open(sys.argv[1]))
 for key in sys.argv[2].split("."):
@@ -743,9 +745,14 @@ sys.exit(0 if isinstance(node, list) else 1)' "$patch_file" "$rp" 2>>"$OC_CFG_LO
       # (necesita el gateway parado, que en el arranque aún no corre).
       if [ -n "$${OPENAI_API_KEY:-}" ] && [ -n "$${OPENAI_BASE_URL:-}" ]; then
         mem_marker="$OC_STATE/memory-embeddings"
-        mem_want="recomendado-embedding@$OPENAI_BASE_URL|$(cat "$OC_STATE/obsidian-dirs" "$OC_STATE/logseq-dirs" 2>/dev/null | tr '\n' ',')"
+        mem_want="recomendado-embedding@$OPENAI_BASE_URL|$(cat "$OC_STATE/obsidian-dirs" "$OC_STATE/logseq-dirs" "$OC_STATE/notes-agent-workspace" 2>/dev/null | tr '\n' ',')"
         if [ "$(cat "$mem_marker" 2>/dev/null)" != "$mem_want" ]; then
-          if timeout 300 openclaw memory index --force --agent main >/dev/null 2>&1; then
+          mem_ok=true
+          timeout 300 openclaw memory index --force --agent main >/dev/null 2>&1 || mem_ok=false
+          if [ -s "$OC_STATE/notes-agent-workspace" ]; then
+            timeout 300 openclaw memory index --force --agent segundo-cerebro >/dev/null 2>&1 || mem_ok=false
+          fi
+          if [ "$mem_ok" = true ]; then
             printf '%s\n' "$mem_want" > "$mem_marker"
           else
             echo "WARN: reindexado de memoria de OpenClaw falló; se reintentará en el próximo arranque." >&2
@@ -778,6 +785,7 @@ PERSONA
           OC_PERSONA="$OC_PERSONA
 - Tienes un escritorio XFCE propio que puedes ver y manejar con la herramienta \`computer\`; el usuario lo ve (y puede intervenir) en el panel *Desktop* de la OpenClaw UI. Haz una captura antes de actuar."
         fi
+        # Notas (Joplin, Obsidian, Logseq): secciones para quien las gestione.
         # Obsidian y Logseq: carpetas que resolvió config_patch.py.
         dirs_text() {
           dt=$(grep -vx auto "$1" | sed 's/.*/`&`/' | paste -sd, - | sed 's/,/, /g')
@@ -792,8 +800,9 @@ PERSONA
 - Edita pasando el \`etag\` de la última lectura como \`if_match\`. Si responde REVISION_CONFLICT, la nota cambió (p. ej. por la sincronización): vuelve a leerla.
 - Busca por significado con \`memory_search\`: estas notas están indexadas en tu memoria.
 - Ficheros \`*.sync-conflict-*\` son conflictos de Syncthing: no los borres; avisa al usuario."
+        NOTES_MD=""
         if [ -s "$OC_STATE/obsidian-dirs" ]; then
-          OC_PERSONA="$OC_PERSONA
+          NOTES_MD="$NOTES_MD
 
 ## Obsidian
 Vaults del usuario (sincronizados con sus dispositivos): $(dirs_text "$OC_STATE/obsidian-dirs" vault).
@@ -802,7 +811,7 @@ Vaults del usuario (sincronizados con sus dispositivos): $(dirs_text "$OC_STATE/
 $notes_rules"
         fi
         if [ -s "$OC_STATE/logseq-dirs" ]; then
-          OC_PERSONA="$OC_PERSONA
+          NOTES_MD="$NOTES_MD
 
 ## Logseq
 Grafos del usuario (en Markdown, sincronizados con sus dispositivos): $(dirs_text "$OC_STATE/logseq-dirs" grafo).
@@ -816,21 +825,42 @@ $notes_rules"
           else
             joplin_sync="con Joplin Server"
           fi
-          OC_PERSONA="$OC_PERSONA
+          NOTES_MD="$NOTES_MD
 
 ## Joplin
 Notas del usuario en Joplin, sincronizadas $joplin_sync.
 - Usa el MCP \`joplin\`. Para crear una nota en un cuaderno: \`joplin use \"<cuaderno>\"\` y luego \`mknote\`; \`parent_id\` exige el UUID, nunca el título.
 - No borres notas ni cuadernos sin que te lo pidan."
         fi
-        OC_PERSONA="$OC_PERSONA" python3 - "$oc_agents_md" <<'PY'
+        # Sección gestionada (entre marcadores) al final de un AGENTS.md; con
+        # contenido vacío, se retira.
+        managed_block() {
+          OC_BLOCK="$2" python3 - "$1" <<'PY'
 import os, re, sys, pathlib
 p = pathlib.Path(sys.argv[1])
 begin, end = "<!-- makespace:begin (gestionado por el template de Coder; se reescribe en cada arranque) -->", "<!-- makespace:end -->"
-text = p.read_text(encoding="utf-8")
+text = p.read_text(encoding="utf-8") if p.exists() else ""
 text = re.sub(r"\n*<!-- makespace:begin.*?<!-- makespace:end -->\n?", "\n", text, flags=re.S).rstrip("\n")
-p.write_text(text + "\n\n" + begin + "\n" + os.environ["OC_PERSONA"].strip() + "\n" + end + "\n", encoding="utf-8")
+body = os.environ["OC_BLOCK"].strip()
+p.write_text((text + "\n\n" + begin + "\n" + body + "\n" + end + "\n") if body else (text + "\n"), encoding="utf-8")
 PY
+        }
+        # Con el subagente "segundo-cerebro" (config_patch.py deja su workspace
+        # en notes-agent-workspace), las notas son suyas: sus reglas van a su
+        # AGENTS.md y main solo delega. Sin él, van en el AGENTS.md de main.
+        notes_ws="$(cat "$OC_STATE/notes-agent-workspace" 2>/dev/null || true)"
+        if [ -n "$notes_ws" ] && [ -d "$notes_ws" ]; then
+          managed_block "$notes_ws/AGENTS.md" "$NOTES_MD"
+          if [ -n "$NOTES_MD" ]; then
+            OC_PERSONA="$OC_PERSONA
+
+## Notas del usuario
+Las notas del usuario ($(printf '%s' "$NOTES_MD" | sed -n 's/^## //p' | paste -sd, - | sed 's/,/, /g')) las gestiona el subagente \`segundo-cerebro\`: delégale cualquier búsqueda, lectura o cambio en ellas."
+          fi
+        else
+          OC_PERSONA="$OC_PERSONA$NOTES_MD"
+        fi
+        managed_block "$oc_agents_md" "$OC_PERSONA"
       fi
 
       # Ritual inicial (BOOTSTRAP.md solo existe en un workspace nuevo, y el

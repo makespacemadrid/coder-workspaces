@@ -291,14 +291,70 @@ for kind, var in KINDS.items():
             patch.setdefault("mcp", {}).setdefault("servers", {})[kind] = None
         state.unlink(missing_ok=True)
 
-if our_entries or prev_notes:
-    if config_readable:
-        extra = current_get("memory", "search", "extraPaths") or []
-        keep = [e for e in extra if (e if isinstance(e, str) else (e or {}).get("path")) not in prev_notes]
-        wanted = keep + [e for e in our_entries if e not in keep]
-        if wanted != extra:
-            patch.setdefault("memory", {}).setdefault("search", {})["extraPaths"] = wanted or None
-    else:
-        print("WARN: openclaw.json no es JSON estricto; no se tocan memory.search.extraPaths.", file=sys.stderr)
+# Con el subagente "segundo-cerebro" (preconfiguración de especialistas), las
+# notas son suyas: sus herramientas (joplin__*, obsidian__*, logseq__*, sin
+# las de borrar) y la búsqueda por significado van a él, y main las tiene
+# denegadas. Sin él, todo queda en main (búsqueda global). Solo se tocan las
+# entradas de los tres módulos; el resto de su configuración no.
+NOTES_AGENT = "segundo-cerebro"
+notes_agent = current_get("agents", "entries", NOTES_AGENT) if config_readable else None
+enabled_groups = [g for g, on in (("joplin", env("JOPLIN_ENABLED") == "true"),
+                                  ("obsidian", bool(env("OBSIDIAN_DIRS"))),
+                                  ("logseq", bool(env("LOGSEQ_DIRS")))) if on]
+MODULE_TOOLS = {f"{g}__*" for g in ("joplin", "obsidian", "logseq")}
+MODULE_DENY = {f"{g}__*delete*" for g in ("obsidian", "logseq")}
+
+
+def entry_path(e):
+    return e if isinstance(e, str) else (e or {}).get("path")
+
+
+def set_extra_paths(keys, entries):
+    """extraPaths en esa ruta: las entradas ajenas se conservan; las de la
+    plantilla (carpetas de notas de antes y de ahora) se sustituyen."""
+    ours = set(prev_notes) | {e["path"] for e in our_entries}
+    extra = current_get(*keys) or []
+    wanted = [e for e in extra if entry_path(e) not in ours] + entries
+    if wanted != extra:
+        node = patch
+        for key in keys[:-1]:
+            node = node.setdefault(key, {})
+        node[keys[-1]] = wanted or None
+
+
+notes_ws_state = state_dir / "notes-agent-workspace"
+if isinstance(notes_agent, dict):
+    set_extra_paths(("memory", "search", "extraPaths"), [])
+    set_extra_paths(("agents", "entries", NOTES_AGENT, "memory", "search", "extraPaths"), our_entries)
+    tools = notes_agent.get("tools") or {}
+    allow = list(tools.get("allow") or [])
+    deny = list(tools.get("deny") or [])
+    new_allow = [t for t in allow if t not in MODULE_TOOLS or t.split("__")[0] in enabled_groups]
+    new_allow += [f"{g}__*" for g in enabled_groups if f"{g}__*" not in new_allow]
+    new_deny = [t for t in deny if t not in MODULE_DENY or t.split("__")[0] in enabled_groups]
+    new_deny += [f"{g}__*delete*" for g in enabled_groups if g != "joplin" and f"{g}__*delete*" not in new_deny]
+    agent_patch = {}
+    if new_allow != allow:
+        agent_patch["allow"] = new_allow
+    if new_deny != deny:
+        agent_patch["deny"] = new_deny
+    if agent_patch:
+        patch.setdefault("agents", {}).setdefault("entries", {}).setdefault(NOTES_AGENT, {})["tools"] = agent_patch
+    main_tools = current_get("agents", "entries", "main", "tools")
+    if isinstance(main_tools, dict):
+        main_deny = list(main_tools.get("deny") or [])
+        new_main_deny = main_deny + [f"{g}__*" for g in enabled_groups if f"{g}__*" not in main_deny]
+        if new_main_deny != main_deny:
+            patch.setdefault("agents", {}).setdefault("entries", {}).setdefault("main", {})["tools"] = {"deny": new_main_deny}
+    ws = notes_agent.get("workspace") or str(Path.home() / f".openclaw/workspace-{NOTES_AGENT}")
+    notes_ws_state.parent.mkdir(parents=True, exist_ok=True)
+    notes_ws_state.write_text(str(Path(ws).expanduser()) + "\n", encoding="utf-8")
+else:
+    if our_entries or prev_notes:
+        if config_readable:
+            set_extra_paths(("memory", "search", "extraPaths"), our_entries)
+        else:
+            print("WARN: openclaw.json no es JSON estricto; no se tocan memory.search.extraPaths.", file=sys.stderr)
+    notes_ws_state.unlink(missing_ok=True)
 
 json.dump(patch, sys.stdout, ensure_ascii=False)
