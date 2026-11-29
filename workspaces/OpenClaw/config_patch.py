@@ -357,4 +357,17 @@ else:
             print("WARN: openclaw.json no es JSON estricto; no se tocan memory.search.extraPaths.", file=sys.stderr)
     notes_ws_state.unlink(missing_ok=True)
 
+# Memoria: OpenClaw mantiene un juego completo de servidores MCP por sesión y
+# no lo cierra nunca por defecto; con 15 min sin uso se liberan (~600 MB por
+# juego con 5 MCP) y se vuelven a arrancar al retomarla. Solo si el usuario no
+# lo ha configurado.
+if config_readable and current_get("mcp", "sessionIdleTtlMs") is None:
+    patch.setdefault("mcp", {})["sessionIdleTtlMs"] = 900000
+
+# Plugin "github": verifica la identidad con "gh auth status" cada pocos
+# segundos. Desactivado salvo que el usuario lo haya activado o desactivado
+# explícitamente (plugins.entries.github.enabled).
+if config_readable and current_get("plugins", "entries", "github", "enabled") is None:
+    patch.setdefault("plugins", {}).setdefault("entries", {}).setdefault("github", {})["enabled"] = False
+
 json.dump(patch, sys.stdout, ensure_ascii=False)

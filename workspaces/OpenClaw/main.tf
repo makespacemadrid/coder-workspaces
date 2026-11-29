@@ -471,6 +471,22 @@ resource "coder_agent" "main" {
     sudo mkdir -p /home/coder
     sudo chown "$USER:$USER" /home/coder || true
 
+    # Bus de sesión D-Bus único para el workspace (DBUS_SESSION_BUS_ADDRESS
+    # está en el entorno del agente). Sin él, cada programa que consulta el
+    # llavero (p. ej. "gh auth status") arranca su propio dbus-daemon con
+    # dbus-launch y nunca lo cierra: cientos de procesos y >1 GB en horas. Si
+    # no hay dbus-daemon, la dirección sin servidor hace que fallen al momento
+    # en vez de lanzar uno nuevo.
+    dbus_sock="$${DBUS_SESSION_BUS_ADDRESS#unix:path=}"
+    if [ "$dbus_sock" != "$${DBUS_SESSION_BUS_ADDRESS:-}" ] && [ ! -S "$dbus_sock" ]; then
+      dbus_bin=$(command -v dbus-daemon || ls /home/coder/.linuxbrew/bin/dbus-daemon 2>/dev/null || true)
+      if [ -n "$dbus_bin" ]; then
+        mkdir -p "$(dirname "$dbus_sock")"
+        "$dbus_bin" --session --address="$DBUS_SESSION_BUS_ADDRESS" --fork --nopidfile --nosyslog >/dev/null 2>&1 \
+          || echo "WARN: no se pudo arrancar el bus de sesión D-Bus." >&2
+      fi
+    fi
+
     # Configurar PATH para .local/bin (siempre útil)
     mkdir -p /home/coder/.local/bin
     if [ ! -f /home/coder/.profile ]; then
@@ -1051,6 +1067,9 @@ OPENCLAWSTOP
     GIT_COMMITTER_NAME             = coalesce(data.coder_workspace_owner.me.full_name, data.coder_workspace_owner.me.name)
     GIT_COMMITTER_EMAIL            = data.coder_workspace_owner.me.email
     HOME                           = "/home/coder"
+    # Bus de sesión único (lo arranca el startup_script): evita que cada
+    # consulta al llavero lance un dbus-daemon que nunca se cierra.
+    DBUS_SESSION_BUS_ADDRESS       = "unix:path=/tmp/dbus-session/bus"
     OPENCODE_PROVIDER_URL          = local.openai_base_url
     OPENCODE_API_KEY               = local.openai_api_key
     OCABRA_ENDPOINT_BASE_URL       = local.ocabra_endpoint_base_url
