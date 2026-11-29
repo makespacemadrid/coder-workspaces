@@ -395,7 +395,9 @@ locals {
   syncthing_check_script       = file("${path.module}/integrations/syncthing-check-folder.sh")
   joplin_run_script            = file("${path.module}/integrations/joplin-run.sh")
   joplin_mcp_script            = file("${path.module}/integrations/joplin-mcp.sh")
-  notes_mcp_script             = file("${path.module}/integrations/notes-mcp.sh")
+  obsidian_mcp_script          = file("${path.module}/integrations/obsidian-mcp.sh")
+  logseq_mcp_script            = file("${path.module}/integrations/logseq-mcp.sh")
+  logseq_mcp_proxy_script      = file("${path.module}/integrations/logseq-mcp-proxy.mjs")
   joplin_setup_script          = file("${path.module}/integrations/joplin-setup.sh")
   setup_page_script            = file("${path.module}/integrations/setup_page.mjs")
   setup_status_script          = file("${path.module}/integrations/setup-status.sh")
@@ -741,7 +743,7 @@ sys.exit(0 if isinstance(node, list) else 1)' "$patch_file" "$rp" 2>>"$OC_CFG_LO
       # (necesita el gateway parado, que en el arranque aún no corre).
       if [ -n "$${OPENAI_API_KEY:-}" ] && [ -n "$${OPENAI_BASE_URL:-}" ]; then
         mem_marker="$OC_STATE/memory-embeddings"
-        mem_want="recomendado-embedding@$OPENAI_BASE_URL|$(cat "$OC_STATE/notes-dirs-obsidian" "$OC_STATE/notes-dirs-logseq" 2>/dev/null | tr '\n' ',')"
+        mem_want="recomendado-embedding@$OPENAI_BASE_URL|$(cat "$OC_STATE/obsidian-dirs" "$OC_STATE/logseq-dirs" 2>/dev/null | tr '\n' ',')"
         if [ "$(cat "$mem_marker" 2>/dev/null)" != "$mem_want" ]; then
           if timeout 300 openclaw memory index --force --agent main >/dev/null 2>&1; then
             printf '%s\n' "$mem_want" > "$mem_marker"
@@ -776,41 +778,50 @@ PERSONA
           OC_PERSONA="$OC_PERSONA
 - Tienes un escritorio XFCE propio que puedes ver y manejar con la herramienta \`computer\`; el usuario lo ve (y puede intervenir) en el panel *Desktop* de la OpenClaw UI. Haz una captura antes de actuar."
         fi
-        if [ "$${JOPLIN_ENABLED:-false}" = "true" ]; then
-          OC_PERSONA="$OC_PERSONA
-- Joplin conectado por MCP (notas del usuario). Para crear una nota en un cuaderno: \`joplin use \"<cuaderno>\"\` y luego \`mknote\`; \`parent_id\` exige el UUID, nunca el título."
-          if [ "$${JOPLIN_SYNC_MODE:-server}" = "syncthing" ]; then
-            OC_PERSONA="$OC_PERSONA La sincronización va por la carpeta de Syncthing \`$${JOPLIN_SYNC_DIR:-Sync/Joplin}\` (formato interno de Joplin): no edites ni leas esos ficheros directamente, usa siempre el MCP."
-          fi
-        fi
-        # Notas de Obsidian / Logseq: carpetas que resolvió config_patch.py.
-        notes_list() {
-          nl_dirs=$(grep -vx auto "$1" | sed 's/.*/`&`/' | paste -sd, - | sed 's/,/, /g')
-          printf '%s' "$nl_dirs"
+        # Obsidian y Logseq: carpetas que resolvió config_patch.py.
+        dirs_text() {
+          dt=$(grep -vx auto "$1" | sed 's/.*/`&`/' | paste -sd, - | sed 's/,/, /g')
+          printf '%s' "$dt"
           if grep -qx auto "$1"; then
-            [ -n "$nl_dirs" ] && printf ' y'
+            [ -n "$dt" ] && printf ' y'
             printf '%s' " cualquier $2 nuevo que aparezca en \`~/Sync\`"
           fi
           return 0
         }
-        if [ -s "$OC_STATE/notes-dirs-obsidian" ] || [ -s "$OC_STATE/notes-dirs-logseq" ]; then
+        notes_rules="- Lo nuevo va a la carpeta de entrada del usuario (p. ej. \`Inbox/\`) o a la nota diaria. No reorganices carpetas, no renombres ni borres notas sin que te lo pidan.
+- Edita pasando el \`etag\` de la última lectura como \`if_match\`. Si responde REVISION_CONFLICT, la nota cambió (p. ej. por la sincronización): vuelve a leerla.
+- Busca por significado con \`memory_search\`: estas notas están indexadas en tu memoria.
+- Ficheros \`*.sync-conflict-*\` son conflictos de Syncthing: no los borres; avisa al usuario."
+        if [ -s "$OC_STATE/obsidian-dirs" ]; then
           OC_PERSONA="$OC_PERSONA
 
-## Notas del usuario (segundo cerebro)"
-          if [ -s "$OC_STATE/notes-dirs-obsidian" ]; then
-            OC_PERSONA="$OC_PERSONA
-- **Obsidian** (MCP \`obsidian\`): $(notes_list "$OC_STATE/notes-dirs-obsidian" vault). Frontmatter YAML y \`[[enlaces]]\`."
-          fi
-          if [ -s "$OC_STATE/notes-dirs-logseq" ]; then
-            OC_PERSONA="$OC_PERSONA
-- **Logseq** (MCP \`logseq\`, grafos en Markdown): $(notes_list "$OC_STATE/notes-dirs-logseq" grafo). Cada línea es un bloque (\`- \`); las propiedades son \`clave:: valor\` y las etiquetas van en \`tags::\` o como \`#etiqueta\` (no uses las herramientas de etiquetas en modo frontmatter); páginas en \`pages/\` y diario en \`journals/AAAA_MM_DD.md\`."
+## Obsidian
+Vaults del usuario (sincronizados con sus dispositivos): $(dirs_text "$OC_STATE/obsidian-dirs" vault).
+- Usa el MCP \`obsidian\` (herramientas \`obsidian_*\`). Para **mover o renombrar** usa siempre \`obsidian_move_note\` (actualiza los enlaces); nunca \`mv\`.
+- Formato: frontmatter YAML y \`[[enlaces]]\`.
+$notes_rules"
+        fi
+        if [ -s "$OC_STATE/logseq-dirs" ]; then
+          OC_PERSONA="$OC_PERSONA
+
+## Logseq
+Grafos del usuario (en Markdown, sincronizados con sus dispositivos): $(dirs_text "$OC_STATE/logseq-dirs" grafo).
+- Usa el MCP \`logseq\` (herramientas \`logseq_*\`). Para **mover o renombrar** una página usa siempre \`logseq_move_note\` (actualiza los enlaces); nunca \`mv\`.
+- Formato: cada línea es un bloque (\`- \`); las propiedades son \`clave:: valor\` y las etiquetas van en \`tags::\` o como \`#etiqueta\`; páginas en \`pages/\` y diario en \`journals/AAAA_MM_DD.md\`.
+$notes_rules"
+        fi
+        if [ "$${JOPLIN_ENABLED:-false}" = "true" ]; then
+          if [ "$${JOPLIN_SYNC_MODE:-server}" = "syncthing" ]; then
+            joplin_sync="por la carpeta de Syncthing \`$${JOPLIN_SYNC_DIR:-Sync/Joplin}\` (formato interno de Joplin: no leas ni edites esos ficheros, usa siempre el MCP)"
+          else
+            joplin_sync="con Joplin Server"
           fi
           OC_PERSONA="$OC_PERSONA
-- Están sincronizadas con los dispositivos del usuario. Busca por significado con \`memory_search\`: están indexadas en tu memoria.
-- Lee, crea y edita con su MCP. Para **mover o renombrar** usa siempre \`obsidian_move_note\` (actualiza los enlaces); nunca \`mv\`.
-- Edita pasando el \`etag\` de la última lectura como \`if_match\`. Si responde REVISION_CONFLICT, la nota cambió (p. ej. por la sincronización): vuelve a leerla.
-- Lo nuevo va a la carpeta de entrada del usuario (p. ej. \`Inbox/\`) o a la nota diaria. No reorganices carpetas, no renombres ni borres notas sin que te lo pidan.
-- Ficheros \`*.sync-conflict-*\` son conflictos de Syncthing: no los borres; avisa al usuario."
+
+## Joplin
+Notas del usuario en Joplin, sincronizadas $joplin_sync.
+- Usa el MCP \`joplin\`. Para crear una nota en un cuaderno: \`joplin use \"<cuaderno>\"\` y luego \`mknote\`; \`parent_id\` exige el UUID, nunca el título.
+- No borres notas ni cuadernos sin que te lo pidan."
         fi
         OC_PERSONA="$OC_PERSONA" python3 - "$oc_agents_md" <<'PY'
 import os, re, sys, pathlib
@@ -832,8 +843,8 @@ PY
         ws_todo=""
         [ "$${OPENCLAW_PUBLIC_GATEWAY:-false}" = "true" ] && ws_integ="$ws_integ, acceso desde el móvil (app *Conectar móvil* en Coder)"
         [ -n "$${TELEGRAM_BOT_TOKEN:-}" ] && ws_integ="$ws_integ, un bot de Telegram"
-        [ -s "$OC_STATE/notes-dirs-obsidian" ] && ws_integ="$ws_integ, sus vaults de Obsidian"
-        [ -s "$OC_STATE/notes-dirs-logseq" ] && ws_integ="$ws_integ, sus grafos de Logseq"
+        [ -s "$OC_STATE/obsidian-dirs" ] && ws_integ="$ws_integ, sus vaults de Obsidian"
+        [ -s "$OC_STATE/logseq-dirs" ] && ws_integ="$ws_integ, sus grafos de Logseq"
         [ "$${OPENCLAW_DESKTOP:-false}" = "true" ] && ws_integ="$ws_integ, un escritorio propio que puede manejar (panel Desktop de la UI)"
         [ -n "$${NVIDIA_API_KEY:-}" ] && ws_integ="$ws_integ, los modelos gratuitos de NVIDIA (servicio externo: avisa de que NVIDIA puede usar lo que se le envíe y que no conviene usarlos con datos personales o confidenciales)"
         [ "$${SYNCTHING_ENABLED:-false}" = "true" ] && ws_integ="$ws_integ, Syncthing" && ws_todo="$ws_todo Para enlazar Syncthing con sus equipos, que abra la app *Syncthing* del workspace en Coder (ahí está el ID de este dispositivo)."
@@ -1210,22 +1221,36 @@ MAGICK
         || echo "WARN: no se pudieron instalar los paquetes del escritorio del agente." >&2
     fi
 
-    # Obsidian / Logseq: obsidian-mcp (versión probada) en el HOME persistente
-    # y su wrapper (MCP "obsidian" y "logseq"), que lee las carpetas al
-    # conectar (las escribe config_patch.py en ~/.local/state/openclaw/).
+    # Obsidian y Logseq: los dos usan obsidian-mcp (versión probada), en el
+    # HOME persistente. Cada uno tiene su wrapper en ~/.local/share/<módulo>-svc
+    # (como Joplin), que lee sus carpetas al conectar.
     if [ -n "$${OBSIDIAN_DIRS:-}$${LOGSEQ_DIRS:-}" ]; then
-      notes_mcp_dir="$HOME/.local/share/notes-mcp"
-      notes_mcp_ver="2.0.1"
-      if [ "$(node -p "require('$notes_mcp_dir/node_modules/obsidian-mcp/package.json').version" 2>/dev/null)" != "$notes_mcp_ver" ]; then
-        mkdir -p "$notes_mcp_dir"
-        npm install --prefix "$notes_mcp_dir" --no-audit --no-fund "obsidian-mcp@$notes_mcp_ver" >/dev/null 2>&1 \
+      omcp_dir="$HOME/.local/share/obsidian-mcp"
+      omcp_ver="2.0.1"
+      if [ "$(node -p "require('$omcp_dir/node_modules/obsidian-mcp/package.json').version" 2>/dev/null)" != "$omcp_ver" ]; then
+        mkdir -p "$omcp_dir"
+        npm install --prefix "$omcp_dir" --no-audit --no-fund "obsidian-mcp@$omcp_ver" >/dev/null 2>&1 \
           || echo "WARN: no se pudo instalar obsidian-mcp; se reintentará en el próximo arranque." >&2
       fi
     fi
-    cat > "$HOME/.local/bin/openclaw-notes-mcp" <<'NOTESMCP'
-${local.notes_mcp_script}
-NOTESMCP
-    chmod 755 "$HOME/.local/bin/openclaw-notes-mcp"
+    if [ -n "$${OBSIDIAN_DIRS:-}" ]; then
+      install -d -m 700 "$HOME/.local/share/obsidian-svc"
+      cat > "$HOME/.local/share/obsidian-svc/mcp.sh" <<'OBSIDIANMCP'
+${local.obsidian_mcp_script}
+OBSIDIANMCP
+      chmod 755 "$HOME/.local/share/obsidian-svc/mcp.sh"
+    fi
+    if [ -n "$${LOGSEQ_DIRS:-}" ]; then
+      install -d -m 700 "$HOME/.local/share/logseq-svc"
+      cat > "$HOME/.local/share/logseq-svc/mcp.sh" <<'LOGSEQMCP'
+${local.logseq_mcp_script}
+LOGSEQMCP
+      cat > "$HOME/.local/share/logseq-svc/proxy.mjs" <<'LOGSEQPROXY'
+${local.logseq_mcp_proxy_script}
+LOGSEQPROXY
+      chmod 755 "$HOME/.local/share/logseq-svc/mcp.sh"
+    fi
+    rm -f "$HOME/.local/bin/openclaw-notes-mcp"  # versión anterior de la plantilla
 
     # Homebrew en HOME persistente para skills/plugins opcionales de OpenClaw.
     BREW_PREFIX="$HOME/.linuxbrew"

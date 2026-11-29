@@ -18,8 +18,8 @@ Entradas (variables de entorno):
                   "auto" = las de ese tipo en ~/Sync; vacío = desactivado
   OPENCLAW_CONFIG_PATH  (por defecto ~/.openclaw/openclaw.json)
 Salida: el parche JSON por stdout; avisos por stderr. Además escribe las
-carpetas resueltas en ~/.local/state/openclaw/notes-dirs-{obsidian,logseq}
-(las leen el wrapper de los MCP "obsidian"/"logseq" y el arranque).
+carpetas resueltas en ~/.local/state/openclaw/{obsidian,logseq}-dirs (las
+leen los MCP "obsidian"/"logseq" al conectar y el arranque).
 """
 import json
 import os
@@ -214,9 +214,10 @@ elif current_get("desktop", "host", "managed") is True:
     patch.setdefault("plugins", {}).setdefault("entries", {})["cua-computer"] = {"enabled": False}
 
 # Obsidian y Logseq (en Markdown): carpetas dentro del HOME. Cada uno tiene su
-# MCP (wrapper de obsidian-mcp, que lee notes-dirs-<tipo> al conectar) y sus
-# carpetas se indexan con embeddings vía memory.search.extraPaths. Las
-# entradas de extraPaths que no puso la plantilla se conservan.
+# MCP con su nombre ("obsidian", "logseq"; ~/.local/share/<módulo>-svc/mcp.sh,
+# que lee ~/.local/state/openclaw/<módulo>-dirs al conectar) y sus carpetas se
+# indexan con embeddings vía memory.search.extraPaths. Las entradas de
+# extraPaths que no puso la plantilla se conservan.
 home = Path.home().resolve()
 state_dir = Path.home() / ".local/state/openclaw"
 sync_root = home / "Sync"
@@ -230,12 +231,12 @@ def read_state(path):
 
 
 def is_kind_dir(d, kind):
-    """Misma regla que el wrapper: Logseq por logseq/config.edn; Obsidian por
-    .obsidian sin eso; nunca la carpeta de sincronización de Joplin."""
-    if (d / "info.json").is_file() and (d / ".resource").is_dir():
-        return False
+    """Misma regla que los wrappers: grafo de Logseq = logseq/config.edn; vault
+    de Obsidian = .obsidian, sin ser grafo ni la carpeta de sync de Joplin."""
     logseq = (d / "logseq" / "config.edn").is_file()
-    return logseq if kind == "logseq" else ((d / ".obsidian").is_dir() and not logseq)
+    if kind == "logseq":
+        return logseq
+    return (d / ".obsidian").is_dir() and not logseq and not (d / "info.json").is_file()
 
 
 def resolve_dirs(kind, value):
@@ -263,21 +264,23 @@ def resolve_dirs(kind, value):
     return dirs, auto
 
 
-# Versión anterior de la plantilla: un solo MCP "notas" y un solo fichero.
-legacy_state = state_dir / "notes-dirs"
-prev_notes = read_state(legacy_state) + read_state(state_dir / "notes-dirs-obsidian") + read_state(state_dir / "notes-dirs-logseq")
+# Ficheros de versiones anteriores de la plantilla (MCP "notas").
+legacy_states = [state_dir / n for n in ("notes-dirs", "notes-dirs-obsidian", "notes-dirs-logseq")]
+prev_notes = [d for f in legacy_states for d in read_state(f)]
+prev_notes += read_state(state_dir / "obsidian-dirs") + read_state(state_dir / "logseq-dirs")
 if current_get("mcp", "servers", "notas") is not None:
     patch.setdefault("mcp", {}).setdefault("servers", {})["notas"] = None
-legacy_state.unlink(missing_ok=True)
+for f in legacy_states:
+    f.unlink(missing_ok=True)
 
 our_entries = []
 for kind, var in KINDS.items():
-    state = state_dir / f"notes-dirs-{kind}"
+    state = state_dir / f"{kind}-dirs"
     if env(var):
         dirs, auto = resolve_dirs(kind, env(var))
         patch.setdefault("mcp", {}).setdefault("servers", {})[kind] = {
-            "command": str(Path.home() / ".local/bin/openclaw-notes-mcp"), "args": [kind],
-            "connectionTimeoutMs": 30000}
+            "command": str(Path.home() / f".local/share/{kind}-svc/mcp.sh"), "connectionTimeoutMs": 30000,
+            "args": None}  # la versión anterior pasaba el tipo como argumento
         state.parent.mkdir(parents=True, exist_ok=True)
         state.write_text("".join(d + "\n" for d in (["auto"] if auto else []) + dirs), encoding="utf-8")
         # Logseq: solo páginas y diario (logseq/bak y version-files son copias).
