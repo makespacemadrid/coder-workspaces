@@ -433,6 +433,29 @@ resource "coder_agent" "main" {
 
   # Estado en vivo en la página del workspace: pasos manuales pendientes
   # (p. ej. la contraseña de Joplin) o "Completa".
+  # Uso de recursos del contenedor (como en el resto de plantillas).
+  metadata {
+    display_name = "CPU Usage"
+    key          = "0_cpu_usage"
+    script       = "coder stat cpu"
+    interval     = 10
+    timeout      = 1
+  }
+  metadata {
+    display_name = "RAM Usage"
+    key          = "1_ram_usage"
+    script       = "coder stat mem"
+    interval     = 10
+    timeout      = 1
+  }
+  metadata {
+    display_name = "Home Disk"
+    key          = "3_home_disk"
+    script       = "coder stat disk --path $${HOME}"
+    interval     = 60
+    timeout      = 1
+  }
+
   metadata {
     display_name = "Configuración"
     key          = "openclaw_setup"
