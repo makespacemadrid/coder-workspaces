@@ -119,7 +119,7 @@ const server = http.createServer(async (req, res) => {
       const form = await readBody(req);
       const url = (form.get("url") || "").trim();
       const email = (form.get("email") || "").trim();
-      if (!/^https?:\/\//.test(url) || !email) return send(await render({ ok: false, out: "Indica un servidor (https://…) y un usuario." }));
+      if (!/^https?:\/\//i.test(url) || !email) return send(await render({ ok: false, out: "Indica un servidor (https://…) y un usuario." }));
       return send(await render(await runJoplinSetup(form.get("password") || "", url, email)));
     }
     send(page("<p>No encontrado.</p>"), 404);

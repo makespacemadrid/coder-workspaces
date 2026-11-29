@@ -33,6 +33,10 @@ else
 fi
 password="${password:-$old_password}"
 url="${url%/}"
+# El esquema en minúsculas ("Https://" lo acepta Joplin, pero no la
+# comprobación de abajo; p. ej. por el autocorrector del móvil).
+lower_scheme() { case "$1" in *://*) printf '%s://%s' "$(printf '%s' "${1%%://*}" | tr '[:upper:]' '[:lower:]')" "${1#*://}" ;; *) printf '%s' "$1" ;; esac; }
+url=$(lower_scheme "$url"); old_url=$(lower_scheme "${old_url%/}")
 
 [ -n "$url" ] && [ -n "$email" ] || { echo "Faltan el servidor o el usuario de Joplin." >&2; exit 1; }
 case "$url" in http://*|https://*) ;; *) echo "El servidor debe empezar por https:// (o http://)." >&2; exit 1 ;; esac
