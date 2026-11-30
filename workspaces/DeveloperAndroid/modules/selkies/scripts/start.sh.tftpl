@@ -27,6 +27,12 @@ fi
 mkdir -p "$(dirname "$LOG_PATH")"
 args=(--port="$ARG_PORT" --enable-basic-auth=false --enable-https=false)
 [ -z "$ARG_DESKTOP" ] || args+=(--session="$ARG_DESKTOP")
+# HiDPI por defecto: sin CSS scaling el cliente envía la resolución real del
+# canvas en vez de una más baja estirada (que deja iconos y texto gigantes y
+# borrosos en monitores 2K/4K). Se sigue pudiendo cambiar en la barra lateral
+# de Selkies. Respeta la variable si ya viene puesta desde el entorno.
+export SELKIES_USE_CSS_SCALING="$${SELKIES_USE_CSS_SCALING:-false}"
+export SELKIES_ENABLE_RESIZE="$${SELKIES_ENABLE_RESIZE:-true}"
 SELKIES_WAYLAND="$ARG_WAYLAND" nohup selkies session "$${args[@]}" >> "$LOG_PATH" 2>&1 &
 pid=$!
 echo "Starting Selkies on port $ARG_PORT; its log is $LOG_PATH"
