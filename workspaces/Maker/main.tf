@@ -1224,6 +1224,17 @@ PY
       if ! command -v dockerd-rootless.sh >/dev/null 2>&1; then
         echo ">> Docker activado pero falta el tooling rootless en la imagen; se omite." >&2
       else
+        # El runc del contenedor hijo monta /proc y /sys propios; Docker deja
+        # esas rutas enmascaradas (bloqueadas) y el montaje falla. Con CAP_SYS_ADMIN
+        # (ya añadido) las saneamos: /proc se remonta limpio y se desmontan las
+        # máscaras de /sys (firmware/powercap), sin tocar cgroups.
+        for p in $(grep ' /proc/' /proc/self/mountinfo | awk '{print $5}' | sort -r); do
+          sudo umount "$p" 2>/dev/null || true
+        done
+        sudo mount -t proc proc /proc 2>/dev/null || true
+        for p in /sys/firmware /sys/devices/virtual/powercap; do
+          sudo umount "$p" 2>/dev/null || true
+        done
         # slirp4netns necesita /dev/net/tun; el contenedor no privilegiado
         # conserva CAP_MKNOD, así que lo creamos si no existe.
         if [ ! -e /dev/net/tun ]; then
@@ -1237,7 +1248,8 @@ PY
         chmod 700 "$XDG_RUNTIME_DIR" 2>/dev/null || true
         if ! pgrep -f dockerd-rootless >/dev/null 2>&1; then
           echo ">> Arrancando dockerd rootless..."
-          PATH="/usr/local/bin:/usr/bin:$PATH" nohup dockerd-rootless.sh --storage-driver=fuse-overlayfs >/tmp/dockerd-rootless.log 2>&1 &
+          # setsid: desacoplar del script de arranque para que Coder no lo mate al terminar.
+          PATH="/usr/local/bin:/usr/bin:$PATH" nohup setsid dockerd-rootless.sh --storage-driver=fuse-overlayfs >/tmp/dockerd-rootless.log 2>&1 &
           for _ in $(seq 1 30); do
             if docker -H "unix://$XDG_RUNTIME_DIR/docker.sock" info >/dev/null 2>&1; then
               echo ">> dockerd rootless listo"
@@ -1609,10 +1621,12 @@ resource "docker_container" "workspace" {
 
   # Docker-in-Docker rootless (opcional, parámetro "Docker"): sin contenedor
   # privilegiado. seccomp=unconfined permite el keyring que usa runc al crear
-  # contenedores; systempaths=unconfined permite montar /proc en el contenedor
-  # hijo. El daemon y los contenedores corren como el usuario (uid remapeado),
-  # no como root real. apparmor ya va unconfined para FUSE/sshfs.
-  security_opts = local.enable_docker ? ["apparmor:unconfined", "seccomp=unconfined", "systempaths=unconfined"] : ["apparmor:unconfined"]
+  # contenedores. El daemon y los contenedores corren como el usuario (uid
+  # remapeado), no como root real. apparmor ya va unconfined para FUSE/sshfs.
+  # (systempaths=unconfined haría falta para montar /proc y /sys en el
+  # contenedor hijo, pero el provider v4 no lo traduce; se resuelve saneando
+  # /proc y /sys al arrancar, ver startup_script.)
+  security_opts = local.enable_docker ? ["apparmor:unconfined", "seccomp=unconfined"] : ["apparmor:unconfined"]
 
   # Solo mapea puertos si expose_ports = true
   dynamic "ports" {
