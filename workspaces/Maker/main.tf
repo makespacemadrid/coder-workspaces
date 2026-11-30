@@ -1248,8 +1248,10 @@ PY
         chmod 700 "$XDG_RUNTIME_DIR" 2>/dev/null || true
         if ! pgrep -f dockerd-rootless >/dev/null 2>&1; then
           echo ">> Arrancando dockerd rootless..."
-          # setsid: desacoplar del script de arranque para que Coder no lo mate al terminar.
-          PATH="/usr/local/bin:/usr/bin:$PATH" nohup setsid dockerd-rootless.sh --storage-driver=fuse-overlayfs >/tmp/dockerd-rootless.log 2>&1 &
+          # nohup+setsid+</dev/null: desacople total del script de arranque para
+          # que Coder no lo mate al terminar (si hereda el stdin del script, al
+          # cerrarse el pipe el daemon muere).
+          PATH="/usr/local/bin:/usr/bin:$PATH" nohup setsid bash -c "exec dockerd-rootless.sh --storage-driver=fuse-overlayfs" >/tmp/dockerd-rootless.log 2>&1 < /dev/null &
           for _ in $(seq 1 30); do
             if docker -H "unix://$XDG_RUNTIME_DIR/docker.sock" info >/dev/null 2>&1; then
               echo ">> dockerd rootless listo"
