@@ -86,6 +86,40 @@ data "coder_parameter" "storage_mode" {
   }
 }
 
+data "coder_parameter" "expose_ports" {
+  name         = "30_expose_ports"
+  display_name = "Exponer puertos del host"
+  description  = "Publica un rango de puertos del host hacia el workspace. Elige un rango alto y poco común."
+  icon         = "/emojis/1f50c.png"
+  type         = "bool"
+  form_type    = "switch"
+  default      = false
+  order        = 30
+  mutable      = true
+}
+
+data "coder_parameter" "port_range_start" {
+  count        = data.coder_parameter.expose_ports.value ? 1 : 0
+  name         = "31_port_range_start"
+  display_name = "Puerto inicial"
+  description  = "Primer puerto del rango."
+  type         = "number"
+  default      = 15000
+  order        = 31
+  mutable      = true
+}
+
+data "coder_parameter" "port_range_end" {
+  count        = data.coder_parameter.expose_ports.value ? 1 : 0
+  name         = "32_port_range_end"
+  display_name = "Puerto final"
+  description  = "Último puerto del rango (incluido)."
+  type         = "number"
+  default      = 15050
+  order        = 32
+  mutable      = true
+}
+
 data "coder_parameter" "ocabra_key_mode" {
   name         = "60_ocabra_key_mode"
   display_name = "Clave de Ocabra"
@@ -201,6 +235,7 @@ locals {
   ocabra_key                 = trimspace(var.ocabra_key)
   continue_default_config    = file("${path.module}/continue-config.yaml")
   llm_model_sync_script      = file("${path.module}/sync_llm_models.py")
+  port_range                 = data.coder_parameter.expose_ports.value ? range(try(data.coder_parameter.port_range_start[0].value, "15000"), try(data.coder_parameter.port_range_end[0].value, "15050") + 1) : []
 }
 
 provider "docker" {
@@ -1517,6 +1552,16 @@ resource "docker_container" "workspace" {
   }
 
   security_opts = ["apparmor:unconfined"]
+
+  # Solo mapea puertos si expose_ports = true
+  dynamic "ports" {
+    for_each = local.port_range
+    content {
+      internal = ports.value
+      external = ports.value
+      ip       = "0.0.0.0"
+    }
+  }
 
   dynamic "mounts" {
     for_each = local.home_mount_host_path != "" ? [local.home_mount_host_path] : []

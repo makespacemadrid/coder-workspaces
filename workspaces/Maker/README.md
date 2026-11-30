@@ -47,6 +47,7 @@ Si existe `$TF_VAR_users_storage/_provisioning`, el template monta de solo lectu
 
 ## Notas
 - **Syncthing (opcional):** sincroniza carpetas (p. ej. vaults de Obsidian o Logseq) con tus dispositivos. Al activarlo se instala en `~/.local/bin` (una vez; se actualiza solo) y aparece la app **Syncthing** para configurarlo desde el navegador (por el proxy autenticado de Coder; la GUI solo escucha en `127.0.0.1:8384`). Datos en `~/.local/state/syncthing`; `check-folder-sync <carpeta>` comprueba una carpeta. Usa un solo sincronizador por carpeta.
+- **Exponer puertos del host (opcional):** publica un rango de puertos del host hacia el workspace (p. ej. para servir un servicio de impresora, un servidor web o un panel). Actívalo y elige un rango alto y poco común (por defecto 15000-15050).
 - Home persistente en `/home/coder` (volumen o bind mount según parámetros). Escritorio con accesos directos a las apps clave.
 - Escritorio KDE real vía Selkies (streaming WebRTC/H.264 con detección NVENC); incluye code-server y filebrowser por si necesitas editar assets/scripts.
 - Labels `com.centurylinklabs.watchtower.*` para que Watchtower pueda actualizar si usas `--label-enable`.
