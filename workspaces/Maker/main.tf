@@ -120,6 +120,18 @@ data "coder_parameter" "port_range_end" {
   mutable      = true
 }
 
+data "coder_parameter" "enable_docker" {
+  name         = "40_docker"
+  display_name = "Docker (dentro del workspace)"
+  description  = "Arranca un Docker propio dentro del workspace (rootless, sin contenedor privilegiado) para construir y correr contenedores. Las imágenes se guardan en tu HOME y sobreviven a reinicios."
+  icon         = "/icon/docker.png"
+  type         = "bool"
+  form_type    = "switch"
+  default      = false
+  order        = 40
+  mutable      = true
+}
+
 data "coder_parameter" "ocabra_key_mode" {
   name         = "60_ocabra_key_mode"
   display_name = "Clave de Ocabra"
@@ -208,6 +220,7 @@ locals {
   graphics_acceleration      = data.coder_parameter.graphics_acceleration.value
   enable_gpu                 = local.graphics_acceleration == "gpu"
   enable_dri                 = local.graphics_acceleration == "gpu"
+  enable_docker              = data.coder_parameter.enable_docker.value
   storage_mode               = data.coder_parameter.storage_mode.value
   persist_home_storage       = local.storage_mode == "home"
   persist_projects_storage   = local.storage_mode == "projects_only"
@@ -1200,6 +1213,48 @@ for path in (os.path.join(home, ".opencode", "opencode.json"), os.path.join(home
     json.dump(cfg, f, indent=2)
 PY
 
+    # --------------------------------------------------------------------------------
+    # Docker in Docker ROOTLESS (opcional, parámetro "Docker"): sin contenedor
+    # privilegiado. El daemon corre como el usuario; el data-root va al HOME
+    # (~/.local/share/docker), así que las imágenes sobreviven a reinicios.
+    # Requiere el tooling de la imagen (dockerd-rootless.sh, rootlesskit>=3,
+    # slirp4netns, fuse-overlayfs) y seccomp/systempaths unconfined del contenedor.
+    # --------------------------------------------------------------------------------
+    if [ "$${ENABLE_DOCKER:-false}" = "true" ]; then
+      if ! command -v dockerd-rootless.sh >/dev/null 2>&1; then
+        echo ">> Docker activado pero falta el tooling rootless en la imagen; se omite." >&2
+      else
+        # slirp4netns necesita /dev/net/tun; el contenedor no privilegiado
+        # conserva CAP_MKNOD, así que lo creamos si no existe.
+        if [ ! -e /dev/net/tun ]; then
+          sudo mkdir -p /dev/net && sudo mknod /dev/net/tun c 10 200 && sudo chmod 666 /dev/net/tun || \
+            echo ">> No se pudo crear /dev/net/tun; la red de Docker rootless puede fallar." >&2
+        fi
+        export XDG_RUNTIME_DIR="/run/user/$(id -u)"
+        if [ ! -d "$XDG_RUNTIME_DIR" ]; then
+          sudo mkdir -p "$XDG_RUNTIME_DIR" && sudo chown "$(id -u):$(id -g)" "$XDG_RUNTIME_DIR"
+        fi
+        chmod 700 "$XDG_RUNTIME_DIR" 2>/dev/null || true
+        if ! pgrep -f dockerd-rootless >/dev/null 2>&1; then
+          echo ">> Arrancando dockerd rootless..."
+          PATH="/usr/local/bin:/usr/bin:$PATH" nohup dockerd-rootless.sh --storage-driver=fuse-overlayfs >/tmp/dockerd-rootless.log 2>&1 &
+          for _ in $(seq 1 30); do
+            if docker -H "unix://$XDG_RUNTIME_DIR/docker.sock" info >/dev/null 2>&1; then
+              echo ">> dockerd rootless listo"
+              break
+            fi
+            sleep 1
+          done
+        fi
+        # Que el CLI de docker apunte al daemon rootless sin variables de entorno:
+        # un "context" persistente en ~/.docker (sobrevive en el HOME).
+        sock="unix://$XDG_RUNTIME_DIR/docker.sock"
+        docker context create rootless --docker "host=$sock" >/dev/null 2>&1 || \
+          docker context update rootless --docker "host=$sock" >/dev/null 2>&1 || true
+        docker context use rootless >/dev/null 2>&1 || true
+      fi
+    fi
+
     # Wrapper ya no necesario
 EOT
 
@@ -1223,6 +1278,7 @@ EOT
     CODER_USER_EMAIL               = data.coder_workspace_owner.me.email
     CODER_WORKSPACE_NAME           = data.coder_workspace.me.name
     DEFAULT_REPO_PATH              = local.default_repo_path
+    ENABLE_DOCKER                  = tostring(local.enable_docker)
   }
 
   metadata {
@@ -1551,7 +1607,12 @@ resource "docker_container" "workspace" {
     }
   }
 
-  security_opts = ["apparmor:unconfined"]
+  # Docker-in-Docker rootless (opcional, parámetro "Docker"): sin contenedor
+  # privilegiado. seccomp=unconfined permite el keyring que usa runc al crear
+  # contenedores; systempaths=unconfined permite montar /proc en el contenedor
+  # hijo. El daemon y los contenedores corren como el usuario (uid remapeado),
+  # no como root real. apparmor ya va unconfined para FUSE/sshfs.
+  security_opts = local.enable_docker ? ["apparmor:unconfined", "seccomp=unconfined", "systempaths=unconfined"] : ["apparmor:unconfined"]
 
   # Solo mapea puertos si expose_ports = true
   dynamic "ports" {

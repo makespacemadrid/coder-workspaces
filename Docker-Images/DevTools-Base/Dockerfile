@@ -97,6 +97,10 @@ RUN install -m 0755 -d /etc/apt/keyrings && \
         containerd.io \
         docker-buildx-plugin \
         docker-compose-plugin \
+        docker-ce-rootless-extras \
+        slirp4netns \
+        fuse-overlayfs \
+        uidmap \
     && rm -rf /var/lib/apt/lists/*
 
 # GitHub CLI (repositorio oficial)
