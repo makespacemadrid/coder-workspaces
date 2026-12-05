@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Push all Coder templates under workspaces/
+# Push the named Coder templates, or all templates when no names are given.
+# Example: ./push-templates.sh Developer DeveloperDesktop
 # Requires: coder CLI logged in (`coder login`)
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-WORKSPACES=(
+DEFAULT_WORKSPACES=(
   "Developer"
   "DeveloperDesktop"
   "DeveloperRE"
@@ -14,6 +15,25 @@ WORKSPACES=(
   "OpenClaw"
   "ProxmoxVM"
 )
+
+if [ "$#" -gt 0 ]; then
+  WORKSPACES=("$@")
+  for ws in "${WORKSPACES[@]}"; do
+    valid=false
+    for known_ws in "${DEFAULT_WORKSPACES[@]}"; do
+      if [ "$ws" = "$known_ws" ]; then
+        valid=true
+        break
+      fi
+    done
+    if [ "$valid" != true ]; then
+      echo "Unknown template: ${ws}" >&2
+      exit 1
+    fi
+  done
+else
+  WORKSPACES=("${DEFAULT_WORKSPACES[@]}")
+fi
 
 ICON_BASE_URL="https://raw.githubusercontent.com/makespacemadrid/coder-workspaces/main"
 

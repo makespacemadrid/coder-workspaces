@@ -959,16 +959,60 @@ PY
     # --------------------------------------------------------------------------------
     # Docker in Docker: arrancar dockerd si no está corriendo
     # --------------------------------------------------------------------------------
-    if ! pgrep dockerd >/dev/null 2>&1; then
-      echo ">> Starting dockerd (DinD)..."
-      sudo dockerd --host=unix:///var/run/docker.sock --storage-driver=overlay2 >/tmp/dockerd.log 2>&1 &
-      for i in $(seq 1 30); do
-        if sudo docker info >/dev/null 2>&1; then
-          echo ">> dockerd ready"
-          break
-        fi
+    docker_ready() {
+      sudo docker info >/dev/null 2>&1
+    }
+
+    stop_runtime_pid() {
+      _pid="$1"
+      sudo kill -TERM "$_pid" 2>/dev/null || true
+      for _i in $(seq 1 10); do
+        [ ! -e "/proc/$_pid" ] && return 0
         sleep 1
       done
+      sudo kill -KILL "$_pid" 2>/dev/null || true
+    }
+
+    # A host reboot can leave PID files, sockets, or Docker's managed containerd
+    # behind in the container writable layer. Give an existing daemon time to
+    # recover, then clean only the DinD runtime state and retry once.
+    if ! docker_ready; then
+      if pgrep -x dockerd >/dev/null 2>&1; then
+        echo ">> Waiting for existing dockerd (DinD)..."
+        for _i in $(seq 1 30); do
+          docker_ready && break
+          sleep 1
+        done
+      fi
+
+      if ! docker_ready; then
+        echo ">> Recovering dockerd (DinD)..."
+        for _pid in $(pgrep -x dockerd 2>/dev/null || true); do
+          stop_runtime_pid "$_pid"
+        done
+        for _pid in $(pgrep -x containerd 2>/dev/null || true); do
+          _args=$(sudo tr '\0' ' ' < "/proc/$_pid/cmdline" 2>/dev/null || true)
+          case "$_args" in
+            *"/run/docker/containerd/"*|*"/var/run/docker/containerd/"*) stop_runtime_pid "$_pid" ;;
+          esac
+        done
+
+        sudo rm -f /run/docker.pid /run/docker.sock /run/docker/containerd/containerd.pid /tmp/dockerd.log
+        sudo sh -c 'nohup dockerd --host=unix:///var/run/docker.sock --storage-driver=overlay2 >/tmp/dockerd.log 2>&1 &'
+
+        for _i in $(seq 1 60); do
+          docker_ready && break
+          sleep 1
+        done
+      fi
+
+      if docker_ready; then
+        echo ">> dockerd ready"
+      else
+        echo ">> ERROR: dockerd failed to start" >&2
+        sudo tail -n 50 /tmp/dockerd.log >&2 || true
+        exit 1
+      fi
     fi
   EOT
 
