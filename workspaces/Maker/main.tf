@@ -1744,6 +1744,18 @@ data "coder_parameter" "syncthing" {
   order        = 80
 }
 
+data "coder_parameter" "flasher" {
+  name         = "82_flasher"
+  display_name = "Flasher de microcontroladores"
+  description  = "App web para flashear ESP32/ESP8266 y Arduino AVR (Uno/Nano) con el firmware del workspace, por Web Serial. **Ábrela en el Chrome/Edge de tu equipo** (no en el escritorio remoto), que es donde está enchufada la placa."
+  icon         = "/emojis/1f50c.png"
+  type         = "bool"
+  form_type    = "switch"
+  default      = true
+  mutable      = true
+  order        = 82
+}
+
 data "coder_parameter" "kwallet_empty_password" {
   name         = "85_kwallet_empty_password"
   display_name = "KWallet sin contraseña"
@@ -1763,6 +1775,11 @@ locals {
   syncthing_stop_script       = file("${path.module}/syncthing/stop.sh")
   syncthing_check_script      = file("${path.module}/syncthing/check-folder-sync.sh")
   syncthing_gui_proxy_script  = file("${path.module}/syncthing/gui-proxy.mjs")
+
+  flasher_enabled       = data.coder_parameter.flasher.value
+  flasher_port          = 17890
+  flasher_server_script = file("${path.module}/integrations/flasher/server.py")
+  flasher_index_html    = file("${path.module}/integrations/flasher/index.html")
 }
 
 resource "coder_script" "syncthing" {
@@ -1844,5 +1861,59 @@ resource "coder_app" "syncthing" {
     url       = "http://localhost:${local.syncthing_ui_port}/rest/noauth/health"
     interval  = 10
     threshold = 30
+  }
+}
+
+# Flasher web (parámetro "Flasher de microcontroladores"): servidor propio que
+# navega $HOME para elegir el firmware y lo flashea a la placa LOCAL del miembro
+# por Web Serial. El servidor (loopback) solo lee ficheros bajo $HOME; Coder lo
+# publica como app HTTPS autenticada (contexto seguro que Web Serial exige).
+resource "coder_script" "flasher" {
+  count              = local.flasher_enabled ? 1 : 0
+  agent_id           = coder_agent.main.id
+  display_name       = "Flasher"
+  icon               = "/emojis/1f50c.png"
+  run_on_start       = true
+  start_blocks_login = false
+  timeout            = 120
+  script             = <<-EOT
+    #!/usr/bin/env bash
+    set -uo pipefail
+    svc="$HOME/.local/share/flasher-svc"
+    mkdir -p "$svc"
+    cat > "$svc/server.py" <<'FLASHERPY'
+${local.flasher_server_script}
+FLASHERPY
+    cat > "$svc/index.html" <<'FLASHERHTML'
+${local.flasher_index_html}
+FLASHERHTML
+    chmod 644 "$svc/server.py" "$svc/index.html"
+    mkdir -p /tmp/flasher-run
+    pidf=/tmp/flasher-run/server.pid
+    if [ -f "$pidf" ] && kill -0 "$(cat "$pidf")" 2>/dev/null; then
+      exit 0
+    fi
+    # setsid + </dev/null: desacople total para que persista tras el script.
+    nohup setsid python3 "$svc/server.py" ${local.flasher_port} \
+      >> "$svc/server.log" 2>&1 < /dev/null &
+    echo $! > "$pidf"
+    echo "Flasher en 127.0.0.1:${local.flasher_port} (app 'Flasher')."
+  EOT
+}
+
+resource "coder_app" "flasher" {
+  count        = local.flasher_enabled ? data.coder_workspace.me.start_count : 0
+  agent_id     = coder_agent.main.id
+  slug         = "flasher"
+  display_name = "Flasher"
+  icon         = "/emojis/1f50c.png"
+  url          = "http://localhost:${local.flasher_port}/"
+  subdomain    = true
+  open_in      = "tab"
+
+  healthcheck {
+    url       = "http://localhost:${local.flasher_port}/api/ls?path="
+    interval  = 10
+    threshold = 20
   }
 }

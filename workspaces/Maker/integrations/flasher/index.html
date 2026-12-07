@@ -1,0 +1,289 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Flasher — MakeSpace</title>
+<style>
+  :root { color-scheme: light dark; --bg:#1e1e2e; --fg:#cdd6f4; --mut:#9399b2; --acc:#89b4fa; --ok:#a6e3a1; --err:#f38ba8; --pan:#181825; --bd:#313244; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:14px/1.45 system-ui,sans-serif; background:var(--bg); color:var(--fg); }
+  header { padding:10px 16px; background:var(--pan); border-bottom:1px solid var(--bd); display:flex; align-items:center; gap:10px; }
+  header h1 { font-size:16px; margin:0; font-weight:600; }
+  header .sub { color:var(--mut); font-size:12px; }
+  main { display:grid; grid-template-columns:minmax(260px,1fr) minmax(320px,1fr); gap:0; height:calc(100vh - 44px); }
+  .pane { padding:14px 16px; overflow:auto; }
+  .pane + .pane { border-left:1px solid var(--bd); }
+  h2 { font-size:13px; text-transform:uppercase; letter-spacing:.04em; color:var(--mut); margin:0 0 8px; }
+  .crumb { font-size:12px; color:var(--mut); margin-bottom:8px; word-break:break-all; }
+  .crumb a { color:var(--acc); cursor:pointer; text-decoration:none; }
+  ul.files { list-style:none; margin:0; padding:0; border:1px solid var(--bd); border-radius:8px; overflow:hidden; }
+  ul.files li { padding:7px 10px; display:flex; align-items:center; gap:8px; cursor:pointer; border-top:1px solid var(--bd); }
+  ul.files li:first-child { border-top:0; }
+  ul.files li:hover { background:var(--pan); }
+  ul.files li.sel { background:#313244; }
+  .ic { width:1.1em; text-align:center; }
+  .nm { flex:1; word-break:break-all; }
+  .sz { color:var(--mut); font-size:12px; }
+  .badge { font-size:10px; color:var(--bg); background:var(--ok); border-radius:4px; padding:1px 5px; }
+  label { display:block; margin:10px 0 3px; font-size:12px; color:var(--mut); }
+  select,input[type=text],input[type=number] { width:100%; padding:7px 8px; background:var(--bg); color:var(--fg); border:1px solid var(--bd); border-radius:6px; }
+  .row { display:flex; gap:10px; }
+  .row > div { flex:1; }
+  .chk { display:flex; align-items:center; gap:6px; margin-top:10px; font-size:13px; color:var(--fg); }
+  button { margin-top:12px; padding:9px 14px; background:var(--acc); color:#11111b; border:0; border-radius:7px; font-weight:600; cursor:pointer; }
+  button.sec { background:transparent; color:var(--acc); border:1px solid var(--acc); }
+  button:disabled { opacity:.5; cursor:not-allowed; }
+  .sel-file { margin:8px 0; padding:8px 10px; border:1px dashed var(--bd); border-radius:6px; font-size:12px; color:var(--mut); word-break:break-all; }
+  .sel-file b { color:var(--fg); }
+  pre#log { margin-top:14px; background:#11111b; border:1px solid var(--bd); border-radius:8px; padding:10px; height:220px; overflow:auto; font:12px/1.4 ui-monospace,monospace; white-space:pre-wrap; }
+  .ok { color:var(--ok); } .err { color:var(--err); } .mut { color:var(--mut); }
+  .warn { background:#45302e; color:#f9c0b8; border:1px solid #6d4040; padding:8px 10px; border-radius:6px; font-size:12px; margin-bottom:10px; }
+  progress { width:100%; height:8px; margin-top:10px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>🔌 Flasher</h1>
+  <span class="sub">firmware del workspace → placa local, por Web Serial</span>
+</header>
+<main>
+  <section class="pane">
+    <h2>Firmware en el workspace ($HOME)</h2>
+    <div class="chk"><input type="checkbox" id="onlyfw" checked><label for="onlyfw" style="margin:0;color:var(--fg)">solo firmware (.bin .hex .elf .uf2)</label></div>
+    <div class="crumb" id="crumb"></div>
+    <ul class="files" id="files"></ul>
+    <div class="sel-file" id="selfile">Ningún fichero elegido.</div>
+  </section>
+
+  <section class="pane">
+    <h2>Flashear</h2>
+    <div class="warn" id="nowebserial" style="display:none">Este navegador no tiene <b>Web Serial</b>. Abre esta página en <b>Chrome/Edge de tu equipo</b> (no en el escritorio remoto) y por HTTPS.</div>
+
+    <label>Tipo de placa</label>
+    <select id="family">
+      <option value="esp">ESP32 / ESP8266 (auto-detección)</option>
+      <option value="avr">Arduino AVR — Uno / Nano (Optiboot, STK500v1)</option>
+    </select>
+
+    <div id="espopts">
+      <div class="row">
+        <div><label>Offset de flasheo</label><input type="text" id="offset" value="0x10000"></div>
+        <div><label>Velocidad</label>
+          <select id="espbaud"><option>921600</option><option selected>460800</option><option>230400</option><option>115200</option></select>
+        </div>
+      </div>
+      <div class="chk"><input type="checkbox" id="erase"><label for="erase" style="margin:0;color:var(--fg)">borrar flash completa antes</label></div>
+      <p class="mut" style="font-size:11px;margin:6px 0 0">App ESP-IDF/Arduino: offset <b>0x10000</b>. Binario "merged/factory" (bootloader+particiones+app): usa <b>0x0</b>.</p>
+    </div>
+
+    <div id="avropts" style="display:none">
+      <div class="row">
+        <div><label>Velocidad</label>
+          <select id="avrbaud"><option selected>115200</option><option>57600</option><option>19200</option></select>
+        </div>
+        <div><label>&nbsp;</label><span class="mut" style="font-size:11px">Uno/Nano nuevo: 115200. Nano viejo: 57600.</span></div>
+      </div>
+      <p class="mut" style="font-size:11px;margin:6px 0 0">Se espera un <b>.hex</b> (Intel HEX) o un <b>.bin</b> (raw desde 0x0). Mega/Leonardo/Micro no soportados aquí.</p>
+    </div>
+
+    <div class="row">
+      <button id="flash" disabled>⚡ Flashear</button>
+      <button id="disc" class="sec" style="flex:0 0 auto" disabled>Desconectar</button>
+    </div>
+    <progress id="prog" value="0" max="100" style="display:none"></progress>
+    <pre id="log"></pre>
+  </section>
+</main>
+
+<script type="module">
+import { ESPLoader, Transport } from "https://cdn.jsdelivr.net/npm/esptool-js@0.5.4/+esm";
+
+const $ = (id) => document.getElementById(id);
+const logEl = $("log");
+function log(msg, cls) { const s=document.createElement("span"); if(cls)s.className=cls; s.textContent=(msg??"")+"\n"; logEl.appendChild(s); logEl.scrollTop=logEl.scrollHeight; }
+const sleep = (ms) => new Promise(r=>setTimeout(r,ms));
+
+if (!("serial" in navigator)) $("nowebserial").style.display="";
+
+/* ---------- Explorador de $HOME ---------- */
+let cwd = "";
+let selected = null; // {path, name}
+async function listDir(rel) {
+  const r = await fetch("api/ls?path=" + encodeURIComponent(rel));
+  if (!r.ok) { log("No se pudo listar: " + rel, "err"); return; }
+  const data = await r.json();
+  cwd = data.path || "";
+  renderCrumb(); renderFiles(data.entries);
+}
+function renderCrumb() {
+  const el = $("crumb"); el.innerHTML = "";
+  const home = document.createElement("a"); home.textContent="~"; home.onclick=()=>listDir(""); el.appendChild(home);
+  let acc = "";
+  for (const part of cwd.split("/").filter(Boolean)) {
+    acc = acc ? acc + "/" + part : part;
+    el.appendChild(document.createTextNode(" / "));
+    const a = document.createElement("a"); a.textContent=part; const p=acc; a.onclick=()=>listDir(p); el.appendChild(a);
+  }
+}
+function fmtSize(n){ if(n<1024)return n+" B"; if(n<1048576)return (n/1024).toFixed(1)+" KB"; return (n/1048576).toFixed(2)+" MB"; }
+function renderFiles(entries) {
+  const ul = $("files"); ul.innerHTML = "";
+  const onlyfw = $("onlyfw").checked;
+  if (cwd) {
+    const up = document.createElement("li"); up.innerHTML='<span class="ic">↩</span><span class="nm">..</span>';
+    up.onclick = () => listDir(cwd.split("/").slice(0,-1).join("/")); ul.appendChild(up);
+  }
+  for (const e of entries) {
+    if (!e.dir && onlyfw && !e.fw) continue;
+    const li = document.createElement("li");
+    const ic = e.dir ? "📁" : (e.fw ? "📦" : "📄");
+    li.innerHTML = `<span class="ic">${ic}</span><span class="nm"></span>` + (e.dir?"":`<span class="sz">${fmtSize(e.size)}</span>`) + (e.fw?' <span class="badge">fw</span>':"");
+    li.querySelector(".nm").textContent = e.name;
+    const rel = cwd ? cwd + "/" + e.name : e.name;
+    if (e.dir) li.onclick = () => listDir(rel);
+    else li.onclick = () => selectFile(li, rel, e.name);
+    ul.appendChild(li);
+  }
+}
+function selectFile(li, rel, name) {
+  document.querySelectorAll("#files li.sel").forEach(x=>x.classList.remove("sel"));
+  li.classList.add("sel");
+  selected = { path: rel, name };
+  $("selfile").innerHTML = "Elegido: <b>"+name+"</b>";
+  // Auto-sugerir familia por extensión.
+  if (/\.hex$/i.test(name)) $("family").value = "avr";
+  else if (/\.(bin|uf2|img)$/i.test(name) && $("family").value==="avr") {}
+  onFamilyChange();
+  updateFlashBtn();
+}
+$("onlyfw").onchange = () => listDir(cwd);
+
+async function fetchFirmware() {
+  const r = await fetch("api/file?path=" + encodeURIComponent(selected.path));
+  if (!r.ok) throw new Error("no se pudo leer el fichero");
+  return new Uint8Array(await r.arrayBuffer());
+}
+
+/* ---------- Web Serial compartido ---------- */
+let port = null;
+function updateFlashBtn(){ $("flash").disabled = !(selected && ("serial" in navigator)); }
+$("disc").onclick = async () => { try{ await port?.close(); }catch{} port=null; $("disc").disabled=true; log("Puerto cerrado.","mut"); };
+
+/* ---------- ESP (esptool-js) ---------- */
+function u8ToBinStr(u8){ let s=""; const CH=0x8000; for(let i=0;i<u8.length;i+=CH) s+=String.fromCharCode.apply(null,u8.subarray(i,i+CH)); return s; }
+const espTerminal = { clean(){}, writeLine(d){ log(d); }, write(d){ logEl.lastChild ? (logEl.lastChild.textContent += d) : log(d); } };
+
+async function flashEsp() {
+  const fw = await fetchFirmware();
+  const device = await navigator.serial.requestPort();
+  const transport = new Transport(device, true);
+  const baud = parseInt($("espbaud").value,10);
+  const esp = new ESPLoader({ transport, baudrate: baud, romBaudrate: 115200, terminal: espTerminal });
+  const chip = await esp.main();
+  log("Detectado: " + chip, "ok");
+  const offset = parseInt($("offset").value, 16);
+  if (Number.isNaN(offset)) throw new Error("offset inválido");
+  $("prog").style.display=""; $("prog").value=0;
+  await esp.writeFlash({
+    fileArray: [{ data: u8ToBinStr(fw), address: offset }],
+    flashSize: "keep", flashMode: "keep", flashFreq: "keep",
+    eraseAll: $("erase").checked, compress: true,
+    reportProgress: (i, written, total) => { $("prog").value = Math.round(written/total*100); },
+  });
+  log("Flasheo completado. Reiniciando placa…", "ok");
+  await esp.after(); // hard reset
+  try { await transport.disconnect(); } catch {}
+}
+
+/* ---------- AVR Uno/Nano (STK500v1 / Optiboot) ---------- */
+function parseIntelHex(bytes){
+  const text = new TextDecoder().decode(bytes);
+  const out = []; let base = 0; let maxAddr = 0;
+  for (let line of text.split(/\r?\n/)) {
+    line = line.trim(); if (!line || line[0] !== ":") continue;
+    const len = parseInt(line.substr(1,2),16);
+    const addr = parseInt(line.substr(3,4),16);
+    const type = parseInt(line.substr(7,2),16);
+    if (type === 1) break;                 // EOF
+    if (type === 2) { base = parseInt(line.substr(9,4),16) << 4; continue; }
+    if (type === 4) { base = parseInt(line.substr(9,4),16) << 16; continue; }
+    if (type !== 0) continue;
+    const a = base + addr;
+    for (let i=0;i<len;i++){ out[a+i] = parseInt(line.substr(9+i*2,2),16); maxAddr = Math.max(maxAddr, a+i+1); }
+  }
+  const flat = new Uint8Array(maxAddr).fill(0xFF);
+  for (let i=0;i<maxAddr;i++) if (out[i]!==undefined) flat[i]=out[i];
+  return flat;
+}
+
+async function flashAvr() {
+  const raw = await fetchFirmware();
+  const data = /\.hex$/i.test(selected.name) ? parseIntelHex(raw) : raw;
+  log(`Firmware AVR: ${data.length} bytes`, "mut");
+  port = await navigator.serial.requestPort();
+  const baud = parseInt($("avrbaud").value,10);
+  await port.open({ baudRate: baud });
+  $("disc").disabled = false;
+  const writer = port.writable.getWriter();
+  const reader = port.readable.getReader();
+  let rbuf = [];
+  (async()=>{ try{ while(true){ const {value,done}=await reader.read(); if(done)break; if(value) rbuf.push(...value);} }catch{} })();
+  const readN = async (n, to=1500) => { const t=Date.now(); while(rbuf.length<n){ if(Date.now()-t>to) throw new Error("timeout serie"); await sleep(5);} return rbuf.splice(0,n); };
+  const send = (arr)=>writer.write(new Uint8Array(arr));
+  const SYNC=0x30,CRC_EOP=0x20,INSYNC=0x14,OK=0x10;
+  const cmd = async (arr)=>{ rbuf=[]; await send([...arr,CRC_EOP]); const r=await readN(2); if(r[0]!==INSYNC||r[1]!==OK) throw new Error("respuesta STK500 inesperada: "+r); };
+
+  try {
+    // Auto-reset via DTR/RTS (pulso) para entrar en el bootloader.
+    log("Reiniciando placa al bootloader…","mut");
+    await port.setSignals({ dataTerminalReady:false, requestToSend:false }); await sleep(250);
+    await port.setSignals({ dataTerminalReady:true, requestToSend:true }); await sleep(50);
+    // Sincronizar (varios intentos; el bootloader abre una ventana corta).
+    let synced=false;
+    for (let i=0;i<10 && !synced;i++){ try{ rbuf=[]; await send([SYNC,CRC_EOP]); const r=await readN(2,300); if(r[0]===INSYNC&&r[1]===OK) synced=true; }catch{} }
+    if(!synced) throw new Error("no sincroniza (¿placa, puerto o velocidad correctos? ¿botón reset?)");
+    log("Sincronizado con el bootloader.","ok");
+    await cmd([0x50]); // enter prog mode
+    $("prog").style.display=""; $("prog").value=0;
+    const PAGE=128;
+    for (let a=0;a<data.length;a+=PAGE){
+      const chunk = data.subarray(a, Math.min(a+PAGE, data.length));
+      const waddr = a>>1; // word address
+      await cmd([0x55, waddr & 0xFF, (waddr>>8)&0xFF]);                 // load address
+      await cmd([0x64, (chunk.length>>8)&0xFF, chunk.length&0xFF, 0x46, ...chunk]); // prog page (F=flash)
+      $("prog").value = Math.round((a+chunk.length)/data.length*100);
+    }
+    await cmd([0x51]); // leave prog mode
+    log("Flasheo AVR completado.","ok");
+  } finally {
+    try{ reader.releaseLock(); }catch{}
+    try{ writer.releaseLock(); }catch{}
+    try{ await port.close(); }catch{}
+    port=null; $("disc").disabled=true;
+  }
+}
+
+/* ---------- UI ---------- */
+function onFamilyChange(){ const esp=$("family").value==="esp"; $("espopts").style.display=esp?"":"none"; $("avropts").style.display=esp?"none":""; }
+$("family").onchange = onFamilyChange;
+
+$("flash").onclick = async () => {
+  if (!selected) return;
+  $("flash").disabled=true;
+  try {
+    log("── Flasheando " + selected.name + " ──");
+    if ($("family").value === "esp") await flashEsp(); else await flashAvr();
+  } catch (e) {
+    log("ERROR: " + (e?.message || e), "err");
+  } finally {
+    $("flash").disabled=false; updateFlashBtn();
+  }
+};
+
+onFamilyChange();
+listDir("");
+log("Elige un firmware a la izquierda y conecta tu placa. Abre esta página en el navegador de TU equipo (no en el escritorio remoto).", "mut");
+</script>
+</body>
+</html>
