@@ -24,13 +24,20 @@ HERE = os.path.dirname(os.path.realpath(__file__))
 FW_EXTS = {".bin", ".hex", ".elf", ".uf2", ".img"}
 
 
-def safe_join(rel):
-    """Resuelve rel (relativo a HOME) y verifica que queda dentro de HOME.
+def safe_join(p):
+    """Resuelve p y verifica que queda dentro de HOME.
 
-    Devuelve la ruta absoluta o None si se escapa.
+    Acepta tanto rutas relativas a HOME como absolutas bajo HOME o con '~'
+    (para que un deep-link pueda pasar la ruta del firmware tal cual la
+    conoce el agente). Devuelve la ruta absoluta o None si se escapa.
     """
-    rel = unquote(rel or "").lstrip("/")
-    target = os.path.realpath(os.path.join(HOME, rel))
+    p = unquote(p or "")
+    if p.startswith("~"):
+        p = HOME + p[1:]
+    if os.path.isabs(p):
+        target = os.path.realpath(p)
+    else:
+        target = os.path.realpath(os.path.join(HOME, p))
     if target == HOME or target.startswith(HOME + os.sep):
         return target
     return None
@@ -64,6 +71,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._api_ls(parse_qs(u.query))
         if path == "/api/file":
             return self._api_file(parse_qs(u.query))
+        if path == "/api/stat":
+            return self._api_stat(parse_qs(u.query))
         self._err(404, "no encontrado")
 
     do_HEAD = do_GET
@@ -105,6 +114,24 @@ class Handler(BaseHTTPRequestHandler):
         rel_out = "" if rel_out == "." else rel_out
         entries.sort(key=lambda e: (not e["dir"], e["name"].lower()))
         self._send(200, json.dumps({"path": rel_out, "entries": entries}))
+
+    def _api_stat(self, q):
+        rel = (q.get("path") or [""])[0]
+        f = safe_join(rel)
+        if f is None or not os.path.exists(f):
+            return self._err(404, "no encontrado")
+        is_dir = os.path.isdir(f)
+        rel_out = os.path.relpath(f, HOME)
+        rel_out = "" if rel_out == "." else rel_out
+        parent = os.path.relpath(os.path.dirname(f), HOME)
+        parent = "" if parent == "." else parent
+        self._send(200, json.dumps({
+            "name": os.path.basename(f),
+            "path": rel_out,
+            "parent": parent,
+            "dir": is_dir,
+            "size": 0 if is_dir else os.path.getsize(f),
+        }))
 
     def _api_file(self, q):
         rel = (q.get("path") or [""])[0]

@@ -144,8 +144,10 @@ function renderFiles(entries) {
     if (e.dir) li.onclick = () => listDir(rel);
     else li.onclick = () => selectFile(li, rel, e.name);
     ul.appendChild(li);
+    if (!e.dir && pendingSelect && e.name === pendingSelect) { selectFile(li, rel, e.name); pendingSelect = null; }
   }
 }
+let pendingSelect = null;
 function selectFile(li, rel, name) {
   document.querySelectorAll("#files li.sel").forEach(x=>x.classList.remove("sel"));
   li.classList.add("sel");
@@ -281,9 +283,41 @@ $("flash").onclick = async () => {
   }
 };
 
-onFamilyChange();
-listDir("");
-log("Elige un firmware a la izquierda y conecta tu placa. Abre esta página en el navegador de TU equipo (no en el escritorio remoto).", "mut");
+/* ---------- Deep-link: ?file=<ruta en $HOME>&family=esp|avr&offset=0x10000 ----------
+   Fulcrum/agente, tras compilar, abre esta app con esos parámetros y el
+   firmware queda preseleccionado: el miembro solo conecta y pulsa Flashear. */
+async function deepLinkInit() {
+  const qs = new URLSearchParams(location.search);
+  const fileParam = qs.get("file");
+  const fam = (qs.get("family") || "").toLowerCase();
+  if (fam === "esp" || fam === "avr") $("family").value = fam;
+  const off = qs.get("offset"); if (off) $("offset").value = off;
+  onFamilyChange();
+  if (!fileParam) { listDir(""); log("Elige un firmware a la izquierda y conecta tu placa. Abre esta página en el navegador de TU equipo (no en el escritorio remoto).", "mut"); return; }
+  try {
+    const r = await fetch("api/stat?path=" + encodeURIComponent(fileParam));
+    if (!r.ok) throw new Error("no encontrado");
+    const st = await r.json();
+    if (st.dir) throw new Error("es un directorio");
+    if (/\.hex$/i.test(st.name) && !fam) $("family").value = "avr";
+    onFamilyChange();
+    pendingSelect = st.name;
+    await listDir(st.parent || "");           // abre la carpeta y auto-selecciona
+    if (selected && selected.path === st.path) {
+      log("Firmware recibido por enlace: " + st.name + " (" + fmtSize(st.size) + "). Conecta la placa y pulsa ⚡ Flashear.", "ok");
+    } else {
+      // Carpeta abierta pero el fichero no estaba en el listado (p. ej. filtro): fuerza la selección.
+      selected = { path: st.path, name: st.name };
+      $("selfile").innerHTML = "Elegido: <b>" + st.name + "</b>";
+      updateFlashBtn();
+      log("Firmware recibido por enlace: " + st.name + ". Conecta la placa y pulsa ⚡ Flashear.", "ok");
+    }
+  } catch (e) {
+    listDir("");
+    log("No se pudo abrir el firmware del enlace (" + (e?.message || e) + "). Elígelo a mano.", "err");
+  }
+}
+deepLinkInit();
 </script>
 </body>
 </html>
