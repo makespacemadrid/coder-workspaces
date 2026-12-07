@@ -45,7 +45,11 @@ if [ "$(id -u)" -ne 0 ]; then
 fi
 
 if command -v apt-get > /dev/null; then
-  platform="$${ID:-}$([ "$${ID:-}" = ubuntu ] && echo "$${VERSION_ID:-}" || echo "$${VERSION_CODENAME:-}")-$(dpkg --print-architecture).deb"
+  # Selkies dejó de publicar un .deb por distro; ahora es uno por arquitectura
+  # (selkies-<ver>-<arch>.deb). Probamos ese nombre y, de fallback, el antiguo
+  # con distro (selkies-<ver>-ubuntu24.04-amd64.deb) para releases viejas.
+  platform="$(dpkg --print-architecture).deb"
+  old_platform="$${ID:-}$([ "$${ID:-}" = ubuntu ] && echo "$${VERSION_ID:-}" || echo "$${VERSION_CODENAME:-}")-$(dpkg --print-architecture).deb"
   apt=("$${sudo[@]}" env DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=300)
   "$${apt[@]}" update -qq
   install_file=("$${apt[@]}" install -y)
@@ -83,14 +87,20 @@ if ! has_session; then
       exit 1
     fi
   fi
-  file="selkies-$version-$platform"
   work=$(mktemp -d)
   trap 'rm -rf "$work"' EXIT
   # The package manager reads the file as an unprivileged user of its own
   chmod 755 "$work"
-  echo "Installing Selkies $version ($file)"
-  if ! curl -fsSL -o "$work/$file" "$ARG_RELEASE_URL/download/$version/$file"; then
-    echo "Selkies $version publishes no $file for $${PRETTY_NAME:-this workspace}: install Selkies in the image instead" >&2
+  # Nombre nuevo (arch-only) primero; luego el antiguo con distro si existe.
+  file=
+  for cand in "selkies-$version-$platform" $${old_platform:+"selkies-$version-$old_platform"}; do
+    echo "Installing Selkies $version ($cand)"
+    if curl -fsSL -o "$work/$cand" "$ARG_RELEASE_URL/download/$version/$cand"; then
+      file="$cand"; break
+    fi
+  done
+  if [ -z "$file" ]; then
+    echo "Selkies $version publishes no package for $${PRETTY_NAME:-this workspace} (probado arch-only y con distro): install Selkies in the image instead" >&2
     exit 1
   fi
   # Checked against the release's SHA256SUMS, or, for a release published
