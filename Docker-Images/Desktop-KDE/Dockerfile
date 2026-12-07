@@ -163,3 +163,20 @@ RUN set -e; \
       echo "WARN: no se pudo descargar la key de Claude Desktop; se continua sin esa app" >&2; \
     fi; \
     rm -rf /var/lib/apt/lists/*
+
+# ChatGPT Desktop (app oficial de OpenAI para Linux, aún en preview). El .deb
+# deja configurado un repo APT firmado de OpenAI (/etc/apt/sources.list.d/
+# chatgpt.sources) para futuras actualizaciones con apt. El fallo no es fatal
+# para no romper el build si el .deb no está disponible. ELECTRON_DISABLE_SANDBOX
+# (arriba) evita que Electron necesite el sandbox de setuid.
+ARG CHATGPT_DEB_URL=https://persistent.oaistatic.com/codex-app-prod/linux/deb/latest/chatgpt_amd64.deb
+RUN set -e; \
+    if curl -fL "$CHATGPT_DEB_URL" -o /tmp/chatgpt.deb; then \
+      apt-get update; \
+      if ! apt-get install -y --no-install-recommends /tmp/chatgpt.deb; then \
+        echo "WARN: no se pudo instalar ChatGPT Desktop; se continua sin esa app" >&2; \
+      fi; \
+    else \
+      echo "WARN: no se pudo descargar ChatGPT Desktop; se continua sin esa app" >&2; \
+    fi; \
+    rm -rf /var/lib/apt/lists/* /tmp/chatgpt.deb
