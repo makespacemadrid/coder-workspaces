@@ -27,6 +27,22 @@ fi
 mkdir -p "$(dirname "$LOG_PATH")"
 args=(--port="$ARG_PORT" --enable-basic-auth=false --enable-https=false)
 [ -z "$ARG_DESKTOP" ] || args+=(--session="$ARG_DESKTOP")
+
+# KWin + Selkies 2.3.0: la captura por GPU (glamor/DRI3/NVENC) expone una GL que
+# hace cascar el compositor OpenGL de KWin en bucle (escritorio sin decoraciones
+# ni fondo). KWin X11 no tiene backend QPainter, así que desactivamos el
+# compositor: KWin sigue de gestor de ventanas (con decoraciones) sin tocar esa
+# GL. La captura por GPU de Selkies no se ve afectada.
+if command -v kwriteconfig6 > /dev/null 2>&1; then kwcfg=kwriteconfig6
+elif command -v kwriteconfig5 > /dev/null 2>&1; then kwcfg=kwriteconfig5
+else kwcfg=; fi
+if [ -n "$kwcfg" ]; then
+  "$kwcfg" --file kwinrc --group Compositing --key Enabled false || true
+  "$kwcfg" --file kwinrc --group Compositing --key OpenGLIsUnsafe true || true
+elif ! grep -q '^\[Compositing\]' "$HOME/.config/kwinrc" 2> /dev/null; then
+  mkdir -p "$HOME/.config"
+  printf '\n[Compositing]\nEnabled=false\nOpenGLIsUnsafe=true\n' >> "$HOME/.config/kwinrc"
+fi
 # HiDPI por defecto: sin CSS scaling el cliente envía la resolución real del
 # canvas en vez de una más baja estirada (que deja iconos y texto gigantes y
 # borrosos en monitores 2K/4K). Se sigue pudiendo cambiar en la barra lateral
